@@ -5,18 +5,26 @@ import com.example.data.crypto.E2eeCryptoManager
 import com.example.data.local.ConversationType
 import com.example.data.local.EphemeralPreset
 import com.example.data.local.MessageType
+import com.example.data.preferences.AnimatedBannerIds
+import com.example.data.preferences.AvatarBordersCatalog
 import com.example.data.preferences.BorderIds
 import com.example.data.preferences.UserProfile
 import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.MetadataChanges
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlinx.serialization.encodeToString
@@ -33,7 +41,22 @@ class InternetRelayRepository(
 
     companion object {
         const val MAX_RELAY_MEDIA_RAW_BYTES = 600_000
+        const val CONVERSATIONS_PAGE_SIZE = 50L
+        const val MESSAGES_PAGE_SIZE = 30L
+        const val STORIES_PAGE_SIZE = 50L
+        const val INCOMING_CALLS_PAGE_SIZE = 10L
+        const val CALL_SIGNALS_PAGE_SIZE = 30L
+        const val REPORTS_PAGE_SIZE = 50L
+        const val BANS_PAGE_SIZE = 50L
+        private const val BATCH_WRITE_LIMIT = 450
         private val USER_NUMBER_REGEX = Regex("^[0-9]{6}$")
+        private val NON_ID_CHARS = Regex("[^a-zA-Z0-9_-]")
+
+        fun banDocIdFor(targetId: String): String {
+            val clean = targetId.trim().removePrefix("#")
+            val normalized = if (clean.contains("@")) clean.lowercase() else clean
+            return "ban_${normalized.replace(NON_ID_CHARS, "_")}".take(128)
+        }
     }
 
     suspend fun publishSignedInIdentity(profile: UserProfile): Result<Pair<String, String>> {
@@ -68,32 +91,27 @@ class InternetRelayRepository(
                 attempts++
             }
 
-            if (userSnap.exists()) {
-                userRef.update(
-                    mapOf(
-                        "emailHash" to emailHash,
-                        "userNumber" to claimedNumber,
-                        "nickname" to nickname,
-                        "publicKeyBase64" to pubKey,
-                        "updatedAt" to FieldValue.serverTimestamp(),
-                    )
-                ).await()
-            } else {
-                userRef.set(
-                    mapOf(
-                        "uid" to uid,
-                        "emailHash" to emailHash,
-                        "userNumber" to claimedNumber,
-                        "nickname" to nickname,
-                        "publicKeyBase64" to pubKey,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp(),
-                    )
-                ).await()
+            if (isUserNumberBanned(claimedNumber)) {
+                return Result.failure(
+                    IllegalStateException("This user number is currently suspended and cannot register a new profile.")
+                )
             }
 
+            val cleanBio = profile.bio.trim().take(160)
+            val cleanSocial = profile.socialLink.trim().take(120)
+            val cleanGender = profile.gender.trim().take(32)
+            val badgeList = profile.earnedBadgeIds.toList().take(15)
+
             val dirRef = db.collection("directory").document(uid)
-            val dirSnap = dirRef.get().await()
+            val lookupRef = db.collection("email_lookup").document(emailHash)
+            val numberRef = db.collection("number_lookup").document(claimedNumber)
+
+            val (dirSnap, lookupSnap) = coroutineScope {
+                val dirDeferred = async { dirRef.get().await() }
+                val lookupDeferred = async { lookupRef.get().await() }
+                dirDeferred.await() to lookupDeferred.await()
+            }
+
             val dirMap = buildMap<String, Any> {
                 put("uid", uid)
                 put("userNumber", claimedNumber)
@@ -102,6 +120,11 @@ class InternetRelayRepository(
                 put("avatarEmoji", emoji)
                 put("avatarColorIndex", colorIdx)
                 put("avatarBorderId", borderId)
+                put("animatedBannerStyle", AnimatedBannerIds.sanitize(profile.animatedBannerStyle))
+                put("bio", cleanBio)
+                put("socialLink", cleanSocial)
+                put("gender", cleanGender)
+                put("earnedBadgeIds", badgeList)
                 put("emailVerified", isVerified)
                 if (thumb != null) put("avatarThumbnailBase64", thumb)
                 if (bannerThumb != null) put("bannerThumbnailBase64", bannerThumb)
@@ -109,14 +132,7 @@ class InternetRelayRepository(
                 if (!dirSnap.exists()) put("createdAt", FieldValue.serverTimestamp())
                 put("updatedAt", FieldValue.serverTimestamp())
             }
-            if (dirSnap.exists()) {
-                dirRef.update(dirMap.filterKeys { it != "uid" && it != "createdAt" }).await()
-            } else {
-                dirRef.set(dirMap).await()
-            }
 
-            val lookupRef = db.collection("email_lookup").document(emailHash)
-            val lookupSnap = lookupRef.get().await()
             val lookupData = mapOf(
                 "uid" to uid,
                 "userNumber" to claimedNumber,
@@ -128,13 +144,7 @@ class InternetRelayRepository(
                 "publicKeyBase64" to pubKey,
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
-            if (lookupSnap.exists()) {
-                lookupRef.update(lookupData.filterKeys { it != "uid" }).await()
-            } else {
-                lookupRef.set(lookupData).await()
-            }
 
-            val numberRef = db.collection("number_lookup").document(claimedNumber)
             val numberData = buildMap<String, Any> {
                 put("uid", uid)
                 put("userNumber", claimedNumber)
@@ -142,17 +152,61 @@ class InternetRelayRepository(
                 put("avatarEmoji", emoji)
                 put("avatarColorIndex", colorIdx)
                 put("avatarBorderId", borderId)
+                put("animatedBannerStyle", AnimatedBannerIds.sanitize(profile.animatedBannerStyle))
+                put("bio", cleanBio)
+                put("socialLink", cleanSocial)
+                put("gender", cleanGender)
+                put("earnedBadgeIds", badgeList)
                 put("emailVerified", isVerified)
                 if (thumb != null) put("avatarThumbnailBase64", thumb)
                 if (bannerThumb != null) put("bannerThumbnailBase64", bannerThumb)
                 put("publicKeyBase64", pubKey)
                 put("updatedAt", FieldValue.serverTimestamp())
             }
-            if (numberSnap.exists() && numberSnap.getString("uid") == uid) {
-                numberRef.update(numberData.filterKeys { it != "uid" && it != "userNumber" }).await()
+
+            // Atomically commit account, directory, and lookup docs in one batch
+            val batch = db.batch()
+            if (userSnap.exists()) {
+                batch.update(
+                    userRef,
+                    mapOf(
+                        "emailHash" to emailHash,
+                        "userNumber" to claimedNumber,
+                        "nickname" to nickname,
+                        "publicKeyBase64" to pubKey,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
             } else {
-                numberRef.set(numberData).await()
+                batch.set(
+                    userRef,
+                    mapOf(
+                        "uid" to uid,
+                        "emailHash" to emailHash,
+                        "userNumber" to claimedNumber,
+                        "nickname" to nickname,
+                        "publicKeyBase64" to pubKey,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
             }
+            if (dirSnap.exists()) {
+                batch.update(dirRef, dirMap.filterKeys { it != "uid" && it != "createdAt" })
+            } else {
+                batch.set(dirRef, dirMap)
+            }
+            if (lookupSnap.exists()) {
+                batch.update(lookupRef, lookupData.filterKeys { it != "uid" })
+            } else {
+                batch.set(lookupRef, lookupData)
+            }
+            if (numberSnap.exists() && numberSnap.getString("uid") == uid) {
+                batch.update(numberRef, numberData.filterKeys { it != "uid" && it != "userNumber" })
+            } else {
+                batch.set(numberRef, numberData)
+            }
+            batch.commit().await()
 
             Result.success(pubKey to claimedNumber)
         } catch (e: CancellationException) {
@@ -183,12 +237,15 @@ class InternetRelayRepository(
             val results = linkedMapOf<String, DirectoryUser>()
             val cleanedNumber = query.removePrefix("#").replace("-", "").replace(" ", "")
 
-            if (cleanedNumber.matches(USER_NUMBER_REGEX)) {
+            val isExactNumber = cleanedNumber.matches(USER_NUMBER_REGEX)
+            val isExactEmail = query.contains("@")
+
+            if (isExactNumber) {
                 val numberSnap = db.collection("number_lookup").document(cleanedNumber).get().await()
                 val numDoc = numberSnap.toObject(NumberLookupDoc::class.java)
                 if (numDoc != null && numDoc.uid.isNotBlank() && numDoc.uid != currentUid) {
-                    val dirSnap = db.collection("directory").document(numDoc.uid).get().await()
-                    val dirUser = dirSnap.toObject(DirectoryUser::class.java) ?: DirectoryUser(
+                    // NumberLookupDoc carries all profile fields, avoiding an extra directory read
+                    val dirUser = DirectoryUser(
                         id = numDoc.uid,
                         uid = numDoc.uid,
                         userNumber = numDoc.userNumber,
@@ -199,14 +256,20 @@ class InternetRelayRepository(
                         avatarBorderId = BorderIds.sanitize(numDoc.avatarBorderId),
                         avatarThumbnailBase64 = numDoc.avatarThumbnailBase64,
                         bannerThumbnailBase64 = numDoc.bannerThumbnailBase64,
+                        animatedBannerStyle = AnimatedBannerIds.sanitize(numDoc.animatedBannerStyle),
+                        bio = numDoc.bio,
+                        socialLink = numDoc.socialLink,
+                        gender = numDoc.gender,
+                        earnedBadgeIds = numDoc.earnedBadgeIds,
                         emailVerified = numDoc.emailVerified,
                         publicKeyBase64 = numDoc.publicKeyBase64,
+                        updatedAt = numDoc.updatedAt,
                     )
                     results[dirUser.uid] = dirUser
                 }
             }
 
-            if (query.contains("@")) {
+            if (isExactEmail) {
                 val emailHash = crypto.sha256Hex(query)
                 val lookupSnap = db.collection("email_lookup").document(emailHash).get().await()
                 val lookup = lookupSnap.toObject(EmailLookupDoc::class.java)
@@ -228,17 +291,19 @@ class InternetRelayRepository(
                 }
             }
 
-            val lower = query.lowercase()
-            val dirSnaps = db.collection("directory")
-                .whereGreaterThanOrEqualTo("nicknameLower", lower)
-                .whereLessThanOrEqualTo("nicknameLower", "$lower\uf8ff")
-                .limit(20)
-                .get()
-                .await()
+            if (!isExactNumber && !isExactEmail) {
+                val lower = query.lowercase()
+                val dirSnaps = db.collection("directory")
+                    .whereGreaterThanOrEqualTo("nicknameLower", lower)
+                    .whereLessThanOrEqualTo("nicknameLower", "$lower\uf8ff")
+                    .limit(20)
+                    .get()
+                    .await()
 
-            dirSnaps.documents.mapNotNull { it.toObject(DirectoryUser::class.java) }
-                .filter { it.uid.isNotBlank() && it.uid != currentUid }
-                .forEach { user -> results[user.uid] = user }
+                dirSnaps.documents.mapNotNull { it.toObject(DirectoryUser::class.java) }
+                    .filter { it.uid.isNotBlank() && it.uid != currentUid }
+                    .forEach { user -> results[user.uid] = user }
+            }
 
             Result.success(results.values.toList())
         } catch (e: CancellationException) {
@@ -256,11 +321,11 @@ class InternetRelayRepository(
     fun observeConversations(uid: String): Flow<List<RelayConversationDoc>> {
         return db.collection("conversations")
             .whereArrayContains("memberUids", uid)
+            .orderBy("updatedAt", Query.Direction.DESCENDING)
+            .limit(CONVERSATIONS_PAGE_SIZE)
             .snapshots(MetadataChanges.INCLUDE)
             .map { snapshot ->
-                snapshot.documents
-                    .mapNotNull { it.toObject(RelayConversationDoc::class.java) }
-                    .sortedByDescending { it.updatedAt?.toDate()?.time ?: 0L }
+                snapshot.documents.mapNotNull { it.toObject(RelayConversationDoc::class.java) }
             }
             .catch { e ->
                 handleFirestoreError(e, OperationType.LIST, "conversations")
@@ -273,15 +338,45 @@ class InternetRelayRepository(
             .document(conversationId)
             .collection("messages")
             .whereArrayContains("memberUids", uid)
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(MESSAGES_PAGE_SIZE)
             .snapshots(MetadataChanges.INCLUDE)
             .map { snapshot ->
                 snapshot.documents
                     .mapNotNull { it.toObject(RelayMessageDoc::class.java) }
-                    .sortedBy { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
+                    .asReversed()
             }
             .catch { e ->
                 handleFirestoreError(e, OperationType.LIST, path)
             }
+    }
+
+    suspend fun loadOlderMessages(
+        uid: String,
+        conversationId: String,
+        beforeTimestamp: Timestamp,
+    ): Result<List<RelayMessageDoc>> {
+        val path = "conversations/$conversationId/messages"
+        return try {
+            val snapshot = db.collection("conversations")
+                .document(conversationId)
+                .collection("messages")
+                .whereArrayContains("memberUids", uid)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .startAfter(beforeTimestamp)
+                .limit(MESSAGES_PAGE_SIZE)
+                .get()
+                .await()
+            val items = snapshot.documents
+                .mapNotNull { it.toObject(RelayMessageDoc::class.java) }
+                .asReversed()
+            Result.success(items)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
+        }
     }
 
     suspend fun openOrCreateDirectConversation(
@@ -329,21 +424,37 @@ class InternetRelayRepository(
                         "updatedAt" to FieldValue.serverTimestamp(),
                     )
                 ).await()
-                val refreshed = convRef.get().await().toObject(RelayConversationDoc::class.java) ?: existing
+                val refreshed = existing.copy(
+                    memberPublicKeys = updatedPubKeys,
+                    memberNicknames = updatedNicks,
+                    memberEmojis = updatedEmojis,
+                    memberColors = updatedColors,
+                    memberBorders = updatedBorders,
+                    updatedAt = Timestamp.now(),
+                )
                 Result.success(refreshed)
             } else {
                 val myBorder = BorderIds.sanitize(localProfile.avatarBorderId)
                 val peerBorder = BorderIds.sanitize(peer.avatarBorderId)
+                val cleanTitle = peer.nickname.take(60).ifBlank { "Direct Chat" }
+                val memberNicks = mapOf(myUid to myNick, peer.uid to peer.nickname.take(40))
+                val memberEmojis = mapOf(myUid to "", peer.uid to "")
+                val memberColors = mapOf(
+                    myUid to localProfile.avatarColorIndex.coerceIn(0, 7),
+                    peer.uid to peer.avatarColorIndex.coerceIn(0, 7),
+                )
+                val memberBorders = mapOf(myUid to myBorder, peer.uid to peerBorder)
+                val memberPubKeys = mapOf(myUid to myPub, peer.uid to peer.publicKeyBase64)
                 val docData = mapOf(
                     "type" to ConversationType.DIRECT,
-                    "title" to peer.nickname.take(60).ifBlank { "Direct Chat" },
+                    "title" to cleanTitle,
                     "creatorUid" to myUid,
                     "memberUids" to sortedPair,
-                    "memberNicknames" to mapOf(myUid to myNick, peer.uid to peer.nickname.take(40)),
-                    "memberEmojis" to mapOf(myUid to "", peer.uid to ""),
-                    "memberColors" to mapOf(myUid to localProfile.avatarColorIndex.coerceIn(0, 7), peer.uid to peer.avatarColorIndex.coerceIn(0, 7)),
-                    "memberBorders" to mapOf(myUid to myBorder, peer.uid to peerBorder),
-                    "memberPublicKeys" to mapOf(myUid to myPub, peer.uid to peer.publicKeyBase64),
+                    "memberNicknames" to memberNicks,
+                    "memberEmojis" to memberEmojis,
+                    "memberColors" to memberColors,
+                    "memberBorders" to memberBorders,
+                    "memberPublicKeys" to memberPubKeys,
                     "wrappedRoomKeys" to emptyMap<String, String>(),
                     "ephemeralTtlSeconds" to EphemeralPreset.OFF,
                     "lastMessagePreview" to "End-to-end encrypted chat",
@@ -351,20 +462,25 @@ class InternetRelayRepository(
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
                 convRef.set(docData).await()
-                val created = convRef.get().await().toObject(RelayConversationDoc::class.java)
-                    ?: RelayConversationDoc(
+                val now = Timestamp.now()
+                Result.success(
+                    RelayConversationDoc(
                         id = convId,
                         type = ConversationType.DIRECT,
-                        title = peer.nickname,
+                        title = cleanTitle,
                         creatorUid = myUid,
                         memberUids = sortedPair,
-                        memberNicknames = mapOf(myUid to myNick, peer.uid to peer.nickname),
-                        memberEmojis = mapOf(myUid to "", peer.uid to ""),
-                        memberColors = mapOf(myUid to localProfile.avatarColorIndex, peer.uid to peer.avatarColorIndex),
-                        memberBorders = mapOf(myUid to myBorder, peer.uid to peerBorder),
-                        memberPublicKeys = mapOf(myUid to myPub, peer.uid to peer.publicKeyBase64),
+                        memberNicknames = memberNicks,
+                        memberEmojis = memberEmojis,
+                        memberColors = memberColors,
+                        memberBorders = memberBorders,
+                        memberPublicKeys = memberPubKeys,
+                        ephemeralTtlSeconds = EphemeralPreset.OFF,
+                        lastMessagePreview = "End-to-end encrypted chat",
+                        createdAt = now,
+                        updatedAt = now,
                     )
-                Result.success(created)
+                )
             }
         } catch (e: CancellationException) {
             throw e
@@ -432,35 +548,41 @@ class InternetRelayRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
-            db.collection("conversations").document(convId).set(convData).await()
-            db.collection("room_invites").document(roomCode).set(
+            val convRef = db.collection("conversations").document(convId)
+            val inviteRef = db.collection("room_invites").document(roomCode)
+            val batch = db.batch()
+            batch.set(convRef, convData)
+            batch.set(
+                inviteRef,
                 mapOf(
                     "roomCode" to roomCode,
                     "conversationId" to convId,
                     "title" to cleanTitle,
                     "creatorUid" to myUid,
                     "createdAt" to FieldValue.serverTimestamp(),
-                )
-            ).await()
+                ),
+            )
+            batch.commit().await()
 
-            val createdDoc = db.collection("conversations").document(convId).get().await()
-                .toObject(RelayConversationDoc::class.java)
-                ?: RelayConversationDoc(
-                    id = convId,
-                    type = ConversationType.GROUP_ROOM,
-                    title = cleanTitle,
-                    roomCode = roomCode,
-                    creatorUid = myUid,
-                    memberUids = memberUids,
-                    memberNicknames = memberNicknames,
-                    memberEmojis = memberEmojis,
-                    memberColors = memberColors,
-                    memberBorders = memberBorders,
-                    memberPublicKeys = memberPublicKeys,
-                    wrappedRoomKeys = wrappedKeys,
-                    ephemeralTtlSeconds = validTtl,
-                    lastMessagePreview = "E2EE room created · Code $roomCode",
-                )
+            val now = Timestamp.now()
+            val createdDoc = RelayConversationDoc(
+                id = convId,
+                type = ConversationType.GROUP_ROOM,
+                title = cleanTitle,
+                roomCode = roomCode,
+                creatorUid = myUid,
+                memberUids = memberUids,
+                memberNicknames = memberNicknames,
+                memberEmojis = memberEmojis,
+                memberColors = memberColors,
+                memberBorders = memberBorders,
+                memberPublicKeys = memberPublicKeys,
+                wrappedRoomKeys = wrappedKeys,
+                ephemeralTtlSeconds = validTtl,
+                lastMessagePreview = "E2EE room created · Code $roomCode",
+                createdAt = now,
+                updatedAt = now,
+            )
             Result.success(createdDoc to roomKeyB64)
         } catch (e: CancellationException) {
             throw e
@@ -514,7 +636,15 @@ class InternetRelayRepository(
                 )
             ).await()
 
-            val updated = convRef.get().await().toObject(RelayConversationDoc::class.java) ?: conv
+            val updated = conv.copy(
+                memberUids = newMembers,
+                memberNicknames = newNicknames,
+                memberEmojis = newEmojis,
+                memberColors = newColors,
+                memberBorders = newBorders,
+                memberPublicKeys = newPubKeys,
+                updatedAt = Timestamp.now(),
+            )
             Result.success(updated)
         } catch (e: CancellationException) {
             throw e
@@ -617,13 +747,17 @@ class InternetRelayRepository(
 
         return try {
             val convRef = db.collection("conversations").document(conversationId)
-            convRef.collection("messages").document(messageId).set(docMap).await()
-            convRef.update(
+            val msgRef = convRef.collection("messages").document(messageId)
+            val batch = db.batch()
+            batch.set(msgRef, docMap)
+            batch.update(
+                convRef,
                 mapOf(
                     "lastMessagePreview" to safePreview,
                     "updatedAt" to FieldValue.serverTimestamp(),
-                )
-            ).await()
+                ),
+            )
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -635,13 +769,16 @@ class InternetRelayRepository(
 
     suspend fun markMessagesAsRead(conversationId: String, messageIds: List<String>) {
         val myUid = auth.currentUser?.uid ?: return
-        if (messageIds.isEmpty()) return
+        val distinctIds = messageIds.distinct()
+        if (distinctIds.isEmpty()) return
         val messagesCol = db.collection("conversations").document(conversationId).collection("messages")
-        messageIds.forEach { msgId ->
+        distinctIds.chunked(BATCH_WRITE_LIMIT).forEach { chunk ->
             runCatching {
-                messagesCol.document(msgId)
-                    .update("readByUids", FieldValue.arrayUnion(myUid))
-                    .await()
+                val batch = db.batch()
+                chunk.forEach { msgId ->
+                    batch.update(messagesCol.document(msgId), "readByUids", FieldValue.arrayUnion(myUid))
+                }
+                batch.commit().await()
             }
         }
     }
@@ -669,31 +806,54 @@ class InternetRelayRepository(
         memberUids: List<String>,
         aesKey: SecretKey?,
     ): Result<Unit> {
+        val myUid = auth.currentUser?.uid
         val validTtl = if (ttlSeconds in listOf(-1, 0, 10, 30, 300)) ttlSeconds else 0
         return try {
-            db.collection("conversations").document(conversationId).update(
-                mapOf(
-                    "ephemeralTtlSeconds" to validTtl,
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                )
-            ).await()
-            if (aesKey != null) {
+            val convRef = db.collection("conversations").document(conversationId)
+            val batch = db.batch()
+            if (aesKey != null && myUid != null) {
                 val label = if (validTtl == EphemeralPreset.OFF) {
                     "Disappearing messages turned off."
                 } else {
                     "Disappearing messages set to ${EphemeralPreset.label(validTtl)}."
                 }
-                sendEncryptedMessage(
-                    conversationId = conversationId,
-                    messageId = UUID.randomUUID().toString(),
-                    localProfile = localProfile,
-                    memberUids = memberUids,
-                    aesKey = aesKey,
-                    messageType = MessageType.SYSTEM,
-                    content = EncryptedMessageContent(body = label),
-                    ttlSeconds = validTtl,
+                val messageId = UUID.randomUUID().toString()
+                val myNick = localProfile.nickname.trim().ifBlank { auth.currentUser?.displayName ?: "NearChat User" }.take(40)
+                val payloadJson = json.encodeToString(EncryptedMessageContent(body = label))
+                val encryptedBody = crypto.encryptText(aesKey, payloadJson, aad = "$conversationId|$messageId")
+                val docMap = buildMap<String, Any> {
+                    put("memberUids", memberUids.distinct().take(25))
+                    put("senderUid", myUid)
+                    put("senderName", myNick)
+                    put("senderAvatarEmoji", "")
+                    put("senderAvatarColorIndex", localProfile.avatarColorIndex.coerceIn(0, 7))
+                    put("senderBorderId", BorderIds.sanitize(localProfile.avatarBorderId))
+                    put("type", MessageType.SYSTEM)
+                    put("ciphertextBase64", encryptedBody.ciphertextBase64)
+                    put("ivBase64", encryptedBody.ivBase64)
+                    put("readByUids", listOf(myUid))
+                    put("ttlSeconds", validTtl)
+                    put("createdAt", FieldValue.serverTimestamp())
+                }
+                batch.set(convRef.collection("messages").document(messageId), docMap)
+                batch.update(
+                    convRef,
+                    mapOf(
+                        "ephemeralTtlSeconds" to validTtl,
+                        "lastMessagePreview" to label.take(80),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+            } else {
+                batch.update(
+                    convRef,
+                    mapOf(
+                        "ephemeralTtlSeconds" to validTtl,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
                 )
             }
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -745,6 +905,442 @@ class InternetRelayRepository(
             ivBase64 = iv,
             aad = "$conversationId|${doc.id}|media",
         )
+    }
+
+    suspend fun updateGroupMetadata(
+        conversationId: String,
+        groupDescription: String,
+        memberRoles: Map<String, String>,
+        blockedUids: List<String>,
+    ): Result<Unit> {
+        auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in"))
+        return try {
+            db.collection("conversations").document(conversationId).update(
+                mapOf(
+                    "groupDescription" to groupDescription.trim().take(240),
+                    "memberRoles" to memberRoles,
+                    "blockedUids" to blockedUids.distinct().take(25),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "conversations/$conversationId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateGroupAppearance(
+        conversationId: String,
+        avatarThumbnailBase64: String?,
+        bannerThumbnailBase64: String?,
+    ): Result<Unit> {
+        auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in"))
+        return try {
+            db.collection("conversations").document(conversationId).update(
+                mapOf(
+                    "groupAvatarThumbnailBase64" to avatarThumbnailBase64,
+                    "groupBannerThumbnailBase64" to bannerThumbnailBase64,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "conversations/$conversationId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun publishStory(story: StoryItem): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val safeStory = story.copy(
+            authorUid = uid,
+            authorName = story.authorName.trim().ifBlank { "NearChat User" }.take(40),
+            authorBorderId = BorderIds.sanitize(story.authorBorderId),
+            authorBadges = story.authorBadges.take(15),
+            text = story.text.trim().take(300),
+            gradientIndex = story.gradientIndex.coerceIn(0, 7),
+        )
+        return try {
+            val map = buildMap<String, Any> {
+                put("id", safeStory.id)
+                put("authorUid", safeStory.authorUid)
+                put("authorName", safeStory.authorName)
+                put("authorAvatarColorIndex", safeStory.authorAvatarColorIndex.coerceIn(0, 7))
+                put("authorBorderId", safeStory.authorBorderId)
+                put("authorBadges", safeStory.authorBadges)
+                put("text", safeStory.text)
+                put("mediaType", safeStory.mediaType)
+                put("gradientIndex", safeStory.gradientIndex)
+                put("fontStyle", safeStory.fontStyle.takeIf { it in StoryFontStyle.all } ?: StoryFontStyle.CLEAN)
+                put("textAlign", safeStory.textAlign.takeIf { it in StoryTextAlign.all } ?: StoryTextAlign.CENTER)
+                safeStory.mediaBase64?.let { put("mediaBase64", it) }
+                put("viewersList", safeStory.viewersList.take(50))
+                put("reactions", safeStory.reactions)
+                put("viewerTimestamps", safeStory.viewerTimestamps)
+                put("createdAtLong", safeStory.createdAtLong)
+                put("expiresAtLong", safeStory.expiresAtLong)
+            }
+            db.collection("stories").document(safeStory.id).set(map).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "stories/${safeStory.id}")
+            Result.failure(e)
+        }
+    }
+
+    fun observeStories(): Flow<List<StoryItem>> {
+        val nowAtStart = System.currentTimeMillis()
+        return db.collection("stories")
+            .whereGreaterThan("expiresAtLong", nowAtStart)
+            .orderBy("expiresAtLong", Query.Direction.DESCENDING)
+            .limit(STORIES_PAGE_SIZE)
+            .snapshots(MetadataChanges.INCLUDE)
+            .map { snapshot ->
+                val now = System.currentTimeMillis()
+                snapshot.documents
+                    .mapNotNull { it.toObject(StoryItem::class.java) }
+                    .filter { it.expiresAtLong > now }
+                    .sortedByDescending { it.createdAtLong }
+            }
+            .catch { e ->
+                handleFirestoreError(e, OperationType.LIST, "stories")
+            }
+    }
+
+    suspend fun markStoryViewed(storyId: String) {
+        val uid = auth.currentUser?.uid ?: return
+        runCatching {
+            db.collection("stories").document(storyId)
+                .update(
+                    mapOf(
+                        "viewersList" to FieldValue.arrayUnion(uid),
+                        "viewerTimestamps.$uid" to System.currentTimeMillis(),
+                    )
+                )
+                .await()
+        }
+    }
+
+    suspend fun reactToStory(storyId: String, emoji: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val cleanEmoji = emoji.trim().take(8)
+        return try {
+            db.collection("stories").document(storyId)
+                .update("reactions.$uid", cleanEmoji)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "stories/$storyId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteStory(storyId: String): Result<Unit> {
+        auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        return try {
+            db.collection("stories").document(storyId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "stories/$storyId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createCallSession(session: CallSessionDoc): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val safeSession = session.copy(callerUid = uid)
+        return try {
+            db.collection("calls").document(safeSession.callId).set(safeSession).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "calls/${safeSession.callId}")
+            Result.failure(e)
+        }
+    }
+
+    fun observeIncomingCalls(uid: String): Flow<List<CallSessionDoc>> {
+        val cutoffAtStart = System.currentTimeMillis() - 90_000L
+        return db.collection("calls")
+            .whereArrayContains("memberUids", uid)
+            .whereEqualTo("calleeUid", uid)
+            .whereEqualTo("status", "RINGING")
+            .whereGreaterThanOrEqualTo("updatedAtLong", cutoffAtStart)
+            .limit(INCOMING_CALLS_PAGE_SIZE)
+            .snapshots()
+            .map { snapshot ->
+                val cutoff = System.currentTimeMillis() - 90_000L
+                snapshot.documents
+                    .mapNotNull { it.toObject(CallSessionDoc::class.java) }
+                    .filter { it.updatedAtLong >= cutoff }
+            }
+            .catch { }
+    }
+
+    fun observeCallSession(callId: String): Flow<CallSessionDoc?> {
+        return db.collection("calls").document(callId)
+            .snapshots()
+            .map { it.toObject(CallSessionDoc::class.java) }
+            .catch { }
+    }
+
+    suspend fun updateCallStatus(callId: String, status: String) {
+        runCatching {
+            db.collection("calls").document(callId).update(
+                mapOf(
+                    "status" to status,
+                    "updatedAtLong" to System.currentTimeMillis(),
+                )
+            ).await()
+        }
+    }
+
+    suspend fun sendCallSignal(callId: String, memberUids: List<String>, signalType: String, payloadBase64: String) {
+        val uid = auth.currentUser?.uid ?: return
+        val sigId = "sig_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
+        val map = mapOf(
+            "memberUids" to memberUids.distinct().take(2),
+            "senderUid" to uid,
+            "signalType" to signalType,
+            "payloadBase64" to payloadBase64,
+            "timestampLong" to System.currentTimeMillis(),
+        )
+        runCatching {
+            db.collection("calls").document(callId)
+                .collection("signals").document(sigId)
+                .set(map).await()
+        }
+    }
+
+    fun observeCallSignals(uid: String, callId: String): Flow<List<CallSignalDoc>> {
+        return db.collection("calls").document(callId)
+            .collection("signals")
+            .whereArrayContains("memberUids", uid)
+            .orderBy("timestampLong", Query.Direction.DESCENDING)
+            .limit(CALL_SIGNALS_PAGE_SIZE)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.documents
+                    .mapNotNull { it.toObject(CallSignalDoc::class.java) }
+                    .asReversed()
+            }
+            .catch { }
+    }
+
+    suspend fun submitReport(
+        reporterName: String,
+        targetUid: String,
+        targetName: String,
+        reason: String,
+        messageSnippet: String? = null,
+    ): Result<UserReportDoc> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val doc = UserReportDoc(
+            id = "rep_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(5)}",
+            reporterUid = uid,
+            reporterName = reporterName.trim().ifBlank { "User" }.take(40),
+            targetUid = targetUid.ifBlank { targetName }.take(128),
+            targetName = targetName.ifBlank { "User" }.take(60),
+            reason = reason.trim().take(400),
+            messageSnippet = messageSnippet?.take(200),
+            timestampLong = System.currentTimeMillis(),
+        )
+        return try {
+            db.collection("reports").document(doc.id).set(doc).await()
+            Result.success(doc)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "reports/${doc.id}")
+            Result.failure(e)
+        }
+    }
+
+    fun observeReports(): Flow<List<UserReportDoc>> {
+        return db.collection("reports")
+            .orderBy("timestampLong", Query.Direction.DESCENDING)
+            .limit(REPORTS_PAGE_SIZE)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.documents.mapNotNull { it.toObject(UserReportDoc::class.java) }
+            }
+            .catch { }
+    }
+
+    suspend fun grantPrivilegeByNumber(
+        targetUserNumber: String,
+        grantType: String,
+        grantValue: String,
+    ): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in"))
+        val cleanNumber = targetUserNumber.trim().removePrefix("#")
+        if (!cleanNumber.matches(USER_NUMBER_REGEX)) {
+            return Result.failure(IllegalArgumentException("Enter a valid 6-digit user number."))
+        }
+        val doc = NumberGrantDoc(
+            id = "grant_${cleanNumber}_${grantType}_${grantValue}",
+            targetUserNumber = cleanNumber,
+            grantType = grantType,
+            grantValue = grantValue,
+            grantedByEmail = user.email.orEmpty(),
+            createdAtLong = System.currentTimeMillis(),
+        )
+        return try {
+            db.collection("number_grants").document(doc.id).set(doc).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "number_grants/${doc.id}")
+            Result.failure(e)
+        }
+    }
+
+    fun observeGrantsForNumber(userNumber: String): Flow<List<NumberGrantDoc>> {
+        val clean = userNumber.trim()
+        if (!clean.matches(USER_NUMBER_REGEX)) {
+            return kotlinx.coroutines.flow.flowOf(emptyList())
+        }
+        return db.collection("number_grants")
+            .whereEqualTo("targetUserNumber", clean)
+            .limit(20)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.documents.mapNotNull { it.toObject(NumberGrantDoc::class.java) }
+            }
+            .catch { }
+    }
+
+    suspend fun banUser(
+        targetId: String,
+        reason: String,
+        durationMs: Long = 0L,
+        adminNotes: String = "",
+        bannedUserNumber: String = "",
+    ): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (!AvatarBordersCatalog.isDiamondVipEmail(user.email)) {
+            return Result.failure(IllegalStateException("VIP admin privileges required"))
+        }
+        val cleanTarget = targetId.trim().removePrefix("#")
+        val cleanReason = reason.trim().ifBlank { "Violation of community standards" }.take(300)
+        val cleanNotes = adminNotes.trim().take(300)
+        val cleanNumber = bannedUserNumber.trim().removePrefix("#")
+            .takeIf { it.matches(USER_NUMBER_REGEX) }.orEmpty()
+        val now = System.currentTimeMillis()
+        val expiresAt = if (durationMs > 0L) now + durationMs else 0L
+        val banId = banDocIdFor(cleanTarget)
+        val doc = BannedUserDoc(
+            id = banId,
+            targetId = cleanTarget,
+            reason = cleanReason,
+            adminNotes = cleanNotes,
+            bannedUserNumber = cleanNumber,
+            appealContact = "eyediamond89@gmail.com",
+            bannedByEmail = user.email.orEmpty(),
+            bannedAtLong = now,
+            expiresAtLong = expiresAt,
+        )
+        return try {
+            val batch = db.batch()
+            batch.set(db.collection("banned_users").document(doc.id), doc)
+            if (cleanNumber.isNotBlank()) {
+                val numberBanId = banDocIdFor(cleanNumber)
+                if (numberBanId != doc.id) {
+                    batch.set(
+                        db.collection("banned_users").document(numberBanId),
+                        doc.copy(id = numberBanId, targetId = cleanNumber),
+                    )
+                }
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "banned_users/${doc.id}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun isUserNumberBanned(userNumber: String): Boolean {
+        val clean = userNumber.trim().removePrefix("#")
+        if (!clean.matches(USER_NUMBER_REGEX)) return false
+        return try {
+            val snap = db.collection("banned_users").document(banDocIdFor(clean)).get().await()
+            val doc = snap.toObject(BannedUserDoc::class.java)
+            doc != null && doc.isActive()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun unbanUser(banId: String): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (!AvatarBordersCatalog.isDiamondVipEmail(user.email)) {
+            return Result.failure(IllegalStateException("VIP admin privileges required"))
+        }
+        val cleanId = banId.trim()
+        return try {
+            db.collection("banned_users").document(cleanId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "banned_users/$cleanId")
+            Result.failure(e)
+        }
+    }
+
+    fun observeBannedUsers(): Flow<List<BannedUserDoc>> {
+        return db.collection("banned_users")
+            .orderBy("bannedAtLong", Query.Direction.DESCENDING)
+            .limit(BANS_PAGE_SIZE)
+            .snapshots()
+            .map { snapshot ->
+                val now = System.currentTimeMillis()
+                snapshot.documents
+                    .mapNotNull { it.toObject(BannedUserDoc::class.java) }
+                    .filter { it.isActive(now) }
+            }
+            .catch { }
+    }
+
+    /**
+     * Checks only the current user's deterministic ban document IDs (uid, email, userNumber)
+     * so non-VIP clients never list the /banned_users collection.
+     */
+    fun observeSelfBanStatus(uid: String, email: String?, userNumber: String): Flow<BannedUserDoc?> {
+        val candidateIds = buildList {
+            if (uid.isNotBlank()) add(banDocIdFor(uid))
+            if (!email.isNullOrBlank()) add(banDocIdFor(email))
+            if (userNumber.matches(USER_NUMBER_REGEX)) add(banDocIdFor(userNumber))
+        }.distinct()
+        if (candidateIds.isEmpty()) return flowOf(null)
+        val docFlows = candidateIds.map { banId ->
+            db.collection("banned_users").document(banId)
+                .snapshots()
+                .map { snap -> snap.toObject(BannedUserDoc::class.java) }
+                .catch { emit(null) }
+        }
+        return combine(docFlows) { docs ->
+            val now = System.currentTimeMillis()
+            docs.firstOrNull { it != null && it.isActive(now) }
+        }
     }
 
     fun isSignedIn(): Boolean = auth.currentUser != null

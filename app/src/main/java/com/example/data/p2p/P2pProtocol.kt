@@ -11,6 +11,12 @@ object PacketType {
     const val ROOM_JOIN = "ROOM_JOIN"
     const val ROOM_KEY_SHARE = "ROOM_KEY_SHARE"
     const val READ_RECEIPT = "READ_RECEIPT"
+    const val STORY_SHARE = "STORY_SHARE"
+    const val CALL_INVITE = "CALL_INVITE"
+    const val CALL_ANSWER = "CALL_ANSWER"
+    const val CALL_END = "CALL_END"
+    const val CALL_MEDIA_FRAME = "CALL_MEDIA_FRAME"
+    const val GROUP_META_UPDATE = "GROUP_META_UPDATE"
 }
 
 @Serializable
@@ -33,6 +39,10 @@ data class P2pPacket(
     val senderAvatarBase64: String? = null,
     val senderBannerBase64: String? = null,
     val senderPublicKeyBase64: String? = null,
+    val senderBio: String = "",
+    val senderSocialLink: String = "",
+    val senderGender: String = "",
+    val senderBadges: List<String> = emptyList(),
     val conversationType: String = "DIRECT",
     val roomCode: String? = null,
     val roomTitle: String? = null,
@@ -50,6 +60,20 @@ data class P2pPacket(
     val isSticker: Boolean = false,
     val audioDurationMs: Long = 0L,
     val stickerLabel: String? = null,
+    val storyMediaType: String = "TEXT_GRADIENT",
+    val storyGradientIndex: Int = 0,
+    val storyMediaBase64: String? = null,
+    val storyExpiresAt: Long = 0L,
+    val callId: String? = null,
+    val callType: String? = null,
+    val callSignalType: String? = null,
+    val groupDescription: String? = null,
+    val memberRolesJson: String? = null,
+    val blockedPeerIdsJson: String? = null,
+    val groupAvatarBase64: String? = null,
+    val groupBannerBase64: String? = null,
+    val clearGroupAvatar: Boolean = false,
+    val clearGroupBanner: Boolean = false,
     val hostedRooms: List<HostedRoomInfo> = emptyList(),
     val createdAt: Long = System.currentTimeMillis(),
 )
@@ -79,6 +103,10 @@ data class ConnectedPeerSession(
     val avatarBase64: String? = null,
     val bannerBase64: String? = null,
     val publicKeyBase64: String? = null,
+    val bio: String = "",
+    val socialLink: String = "",
+    val gender: String = "",
+    val badges: List<String> = emptyList(),
     val hostedRooms: List<HostedRoomInfo> = emptyList(),
     val connectedAt: Long = System.currentTimeMillis(),
 )

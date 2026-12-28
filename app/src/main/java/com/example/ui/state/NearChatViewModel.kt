@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.ConversationEntity
 import com.example.data.local.MessageEntity
+import com.example.data.local.PeerEntity
 import com.example.data.p2p.ConnectedPeerSession
 import com.example.data.p2p.DiscoveredPeer
 import com.example.data.p2p.DiscoveredRoom
@@ -17,6 +18,8 @@ import com.example.data.preferences.CustomStickerItem
 import com.example.data.preferences.UserProfile
 import com.example.data.remote.DirectoryUser
 import com.example.data.remote.StoryItem
+import com.example.data.remote.StoryMediaType
+import com.example.data.remote.UserReportDoc
 import com.example.data.repository.ChatRepository
 import com.example.media.VoiceAudioController
 import com.example.media.VoicePlaybackState
@@ -29,7 +32,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
@@ -47,6 +49,7 @@ enum class ConversationFilter {
 data class NearChatUiState(
     val profile: UserProfile = UserProfile(),
     val conversations: List<ConversationEntity> = emptyList(),
+    val peers: List<PeerEntity> = emptyList(),
     val onlinePeerUuids: Set<String> = emptySet(),
     val discoveredPeers: List<DiscoveredPeer> = emptyList(),
     val pendingConnections: List<PendingConnection> = emptyList(),
@@ -71,6 +74,11 @@ data class NearChatUiState(
     val stories: List<StoryItem> = emptyList(),
     val selectedStory: StoryItem? = null,
     val showCreateStoryDialog: Boolean = false,
+    val reportLogs: List<UserReportDoc> = emptyList(),
+    val bannedUsers: List<com.example.data.remote.BannedUserDoc> = emptyList(),
+    val banReason: String? = null,
+    val activeBanDoc: com.example.data.remote.BannedUserDoc? = null,
+    val activeCallState: ChatRepository.ActiveCallState? = null,
 )
 
 class NearChatViewModel(
@@ -93,6 +101,8 @@ class NearChatViewModel(
     private val customStickers = MutableStateFlow<List<CustomStickerItem>>(emptyList())
     private val isEmailVerifiedOverride = MutableStateFlow<Boolean?>(null)
     private val isCheckingVerification = MutableStateFlow(false)
+    private val selectedStory = MutableStateFlow<StoryItem?>(null)
+    private val showCreateStoryDialog = MutableStateFlow(false)
 
     val voiceRecordingState: StateFlow<VoiceRecordingState> = audio.recordingState
     val voicePlaybackState: StateFlow<VoicePlaybackState> = audio.playbackState
@@ -152,60 +162,78 @@ class NearChatViewModel(
         ExtrasSnapshot(fp, relayMsg, stickers, verifiedOverride, checkingVerif)
     }
 
-    private val storiesSnapshotFlow = combine(
-        stories,
+    private val storiesAndCallSnapshotFlow = combine(
+        repository.activeStories,
         selectedStory,
         showCreateStoryDialog,
-    ) { stList, selSt, showCreate ->
-        StoriesSnapshot(stList, selSt, showCreate)
+        repository.reportLogs,
+        repository.activeCallState,
+    ) { stList, selSt, showCreate, rLogs, callState ->
+        StoriesAndCallSnapshot(stList, selSt, showCreate, rLogs, callState)
+    }
+
+    private val baseDataFlow = combine(
+        repository.userProfile,
+        repository.conversations,
+        repository.peers,
+        repository.onlinePeerUuids,
+        repository.discoveredRooms,
+    ) { profile, conversations, peers, onlineUuids, rooms ->
+        BaseDataSnapshot(profile, conversations, peers, onlineUuids, rooms)
     }
 
     val uiState: StateFlow<NearChatUiState> = combine(
-        repository.userProfile,
-        repository.conversations,
-        repository.onlinePeerUuids,
+        baseDataFlow,
         meshSnapshotFlow,
-        repository.discoveredRooms,
-    ) { profile, conversations, onlineUuids, meshSnap, rooms ->
+        controlsSnapshotFlow,
+        internetSnapshotFlow,
+        extrasSnapshotFlow,
+    ) { base, meshSnap, controls, inet, extras ->
         NearChatUiState(
-            profile = profile,
-            conversations = conversations,
-            onlinePeerUuids = onlineUuids,
+            profile = base.profile,
+            conversations = base.conversations,
+            peers = base.peers,
+            onlinePeerUuids = base.onlineUuids,
             discoveredPeers = meshSnap.discoveredPeers,
             pendingConnections = meshSnap.pendingConnections,
             connectedSessions = meshSnap.connectedSessions,
-            discoveredRooms = rooms,
+            discoveredRooms = base.rooms,
             isRadarActive = meshSnap.isRadarActive,
-        )
-    }.combine(controlsSnapshotFlow) { base, controls ->
-        base.copy(
             searchQuery = controls.searchQuery,
             conversationFilter = controls.filter,
             hasNearbyPermissions = controls.hasPermissions,
             radioStatus = controls.radioStatus,
             statusMessage = controls.statusMessage,
-        )
-    }.combine(internetSnapshotFlow) { base, inet ->
-        base.copy(
             currentUser = inet.user,
             internetSearchQuery = inet.query,
             internetSearchResults = inet.results,
             isSearchingInternetUsers = inet.isSearching,
             internetSearchError = inet.error,
-        )
-    }.combine(extrasSnapshotFlow) { base, extras ->
-        base.copy(
             localKeyFingerprint = extras.fingerprint,
             relayStatusMessage = extras.relayMessage,
             customStickers = extras.customStickers,
-            isEmailVerified = extras.verifiedOverride ?: (base.currentUser?.isEmailVerified == true),
+            isEmailVerified = extras.verifiedOverride ?: (inet.user?.isEmailVerified == true),
             isCheckingVerification = extras.checkingVerif,
         )
-    }.combine(storiesSnapshotFlow) { base, stSnap ->
-        base.copy(
-            stories = stSnap.stories,
-            selectedStory = stSnap.selectedStory,
-            showCreateStoryDialog = stSnap.showCreate,
+    }.combine(storiesAndCallSnapshotFlow) { state, sc ->
+        state.copy(
+            stories = sc.stories,
+            selectedStory = sc.selectedStory,
+            showCreateStoryDialog = sc.showCreate,
+            reportLogs = sc.reportLogs,
+            activeCallState = sc.callState,
+        )
+    }.combine(
+        combine(
+            repository.bannedUsers,
+            repository.banReason,
+            repository.activeBanDoc,
+        ) { bans, reason, doc -> Triple(bans, reason, doc) }
+    ) { state, (bans, reason, doc) ->
+        state.copy(
+            bannedUsers = bans,
+            banReason = reason,
+            activeBanDoc = doc,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -225,6 +253,9 @@ class NearChatViewModel(
 
     fun observeMessages(conversationId: String): Flow<List<MessageEntity>> =
         repository.observeMessages(conversationId)
+
+    suspend fun loadOlderInternetMessages(conversationId: String): Boolean =
+        repository.loadOlderInternetMessages(conversationId)
 
     suspend fun computeSafetyFingerprint(conversationId: String): String? =
         repository.getSafetyFingerprint(conversationId)
@@ -351,6 +382,100 @@ class NearChatViewModel(
         viewModelScope.launch {
             repository.profileStore.updateGender(gender)
             repository.broadcastUpdatedProfile()
+        }
+    }
+
+    fun updateAppTheme(theme: String) {
+        viewModelScope.launch {
+            repository.profileStore.updateAppTheme(theme)
+        }
+    }
+
+    fun setAutoAcceptKnownPeers(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.profileStore.setAutoAcceptKnownPeers(enabled)
+        }
+    }
+
+    fun grantBorderToUser(userNumber: String, borderId: String) {
+        viewModelScope.launch {
+            repository.grantBorderToUser(userNumber, borderId)
+        }
+    }
+
+    fun grantBadgeToUser(userNumber: String, badgeId: String) {
+        viewModelScope.launch {
+            repository.grantBadgeToUser(userNumber, badgeId)
+        }
+    }
+
+    fun submitReport(
+        targetUid: String,
+        targetName: String,
+        reason: String,
+        messageSnippet: String? = null,
+    ) {
+        viewModelScope.launch {
+            repository.submitReport(targetUid, targetName, reason, messageSnippet)
+        }
+    }
+
+    fun updateGroupMetadata(
+        conversationId: String,
+        description: String,
+        memberRoles: Map<String, String>,
+        blockedUids: List<String>,
+    ) {
+        viewModelScope.launch {
+            repository.updateGroupMetadata(conversationId, description, memberRoles, blockedUids)
+        }
+    }
+
+    fun updateGroupAvatarBitmap(conversationId: String, bitmap: Bitmap) {
+        viewModelScope.launch {
+            repository.updateGroupAppearance(conversationId = conversationId, avatarBitmap = bitmap)
+        }
+    }
+
+    fun clearGroupAvatar(conversationId: String) {
+        viewModelScope.launch {
+            repository.updateGroupAppearance(conversationId = conversationId, clearAvatar = true)
+        }
+    }
+
+    fun updateGroupBannerBitmap(conversationId: String, bitmap: Bitmap) {
+        viewModelScope.launch {
+            repository.updateGroupAppearance(conversationId = conversationId, bannerBitmap = bitmap)
+        }
+    }
+
+    fun clearGroupBanner(conversationId: String) {
+        viewModelScope.launch {
+            repository.updateGroupAppearance(conversationId = conversationId, clearBanner = true)
+        }
+    }
+
+    fun setChatWallpaperUri(uri: Uri) {
+        viewModelScope.launch {
+            repository.profileStore.setChatWallpaperUri(uri)
+        }
+    }
+
+    fun selectChatWallpaperPreset(presetId: String) {
+        viewModelScope.launch {
+            repository.profileStore.setChatWallpaperPreset(presetId)
+        }
+    }
+
+    fun setChatWallpaperDim(dim: Float) {
+        viewModelScope.launch {
+            repository.profileStore.setChatWallpaperDim(dim)
+        }
+    }
+
+    fun clearChatWallpaper() {
+        viewModelScope.launch {
+            repository.profileStore.clearChatWallpaper()
         }
     }
 
@@ -526,6 +651,12 @@ class NearChatViewModel(
         }
     }
 
+    fun updateEphemeralSetting(conversationId: String, ttlSeconds: Int) {
+        viewModelScope.launch {
+            repository.updateEphemeralSetting(conversationId, ttlSeconds)
+        }
+    }
+
     fun onConversationClosed(conversationId: String) {
         audio.cancelRecording()
         audio.stopPlayback()
@@ -606,23 +737,72 @@ class NearChatViewModel(
         }
     }
 
-    fun shareStory(text: String) {
+    fun shareStory(
+        text: String,
+        mediaType: String = StoryMediaType.TEXT_GRADIENT,
+        gradientIndex: Int = 0,
+        photoUri: Uri? = null,
+        fontStyle: String = com.example.data.remote.StoryFontStyle.CLEAN,
+        textAlign: String = com.example.data.remote.StoryTextAlign.CENTER,
+    ) {
         viewModelScope.launch {
-            val prof = uiState.value.profile
-            val newStory = StoryItem(
-                storyId = "st_${System.currentTimeMillis()}",
-                authorUid = uiState.value.currentUser?.uid ?: "local_user",
-                authorName = prof.nickname.ifBlank { "You" },
-                authorUserNumber = prof.userNumber,
-                authorColorIndex = prof.avatarColorIndex,
-                authorBorderId = prof.avatarBorderId,
-                authorThumbnailBase64 = prof.avatarThumbnailBase64,
-                textContent = text,
-                expiresAtLong = System.currentTimeMillis() + 86400000L,
-            )
-            stories.value = listOf(newStory) + stories.value
             showCreateStoryDialog.value = false
-            repository.recordStoriesSharedQuest()
+            repository.shareStory(text, mediaType, gradientIndex, photoUri, fontStyle, textAlign)
+        }
+    }
+
+    fun markStoryViewed(story: StoryItem) {
+        viewModelScope.launch {
+            repository.markStoryViewed(story)
+        }
+    }
+
+    fun reactToStory(story: StoryItem, emoji: String) {
+        viewModelScope.launch {
+            repository.reactToStory(story, emoji)
+            selectedStory.value = uiState.value.stories.firstOrNull { it.id == story.id }
+                ?: story.copy(
+                    reactions = story.reactions.toMutableMap().apply {
+                        val myId = uiState.value.currentUser?.uid ?: uiState.value.profile.peerUuid.ifBlank { "local_user" }
+                        put(myId, emoji)
+                    }
+                )
+        }
+    }
+
+    fun deleteStory(story: StoryItem) {
+        viewModelScope.launch {
+            if (selectedStory.value?.id == story.id) {
+                selectedStory.value = null
+            }
+            repository.deleteStory(story)
+        }
+    }
+
+    fun replyToStory(story: StoryItem, replyText: String) {
+        viewModelScope.launch {
+            val cleanReply = replyText.trim()
+            if (cleanReply.isBlank()) return@launch
+            val existingConv = uiState.value.conversations.firstOrNull {
+                it.peerUuid == story.authorUid
+            }
+            if (existingConv != null) {
+                repository.sendTextMessage(existingConv.conversationId, "Reply to story: $cleanReply")
+                repository.setRelayStatusMessage("Reply sent to ${story.authorName}")
+            } else {
+                val peerSession = uiState.value.connectedSessions.values.firstOrNull {
+                    it.peerUuid == story.authorUid
+                }
+                if (peerSession != null) {
+                    val convId = repository.openOrCreateDirectChat(peerSession)
+                    if (convId != null) {
+                        repository.sendTextMessage(convId, "Reply to story: $cleanReply")
+                        repository.setRelayStatusMessage("Reply sent to ${story.authorName}")
+                    }
+                } else {
+                    repository.setRelayStatusMessage("Open a chat with ${story.authorName} to deliver story replies.")
+                }
+            }
         }
     }
 
@@ -632,6 +812,75 @@ class NearChatViewModel(
 
     fun setShowCreateStoryDialog(show: Boolean) {
         showCreateStoryDialog.value = show
+    }
+
+    fun updateAnimatedBannerStyle(styleId: String) {
+        viewModelScope.launch {
+            repository.updateAnimatedBannerStyle(styleId)
+        }
+    }
+
+    fun startCall(conversationId: String, callType: String) {
+        viewModelScope.launch {
+            repository.startCall(conversationId, callType)
+        }
+    }
+
+    fun acceptIncomingCall() {
+        viewModelScope.launch {
+            repository.acceptIncomingCall()
+        }
+    }
+
+    fun onCallPermissionsGranted() {
+        repository.onCallPermissionsGranted()
+    }
+
+    fun declineOrEndCall() {
+        viewModelScope.launch {
+            repository.declineOrEndCall()
+        }
+    }
+
+    fun toggleCallMute() {
+        repository.toggleCallMute()
+    }
+
+    fun toggleCallSpeaker() {
+        repository.toggleCallSpeaker()
+    }
+
+    fun toggleCallCamera() {
+        repository.toggleCallCamera()
+    }
+
+    fun flipCallCamera() {
+        repository.flipCallCamera()
+    }
+
+    fun sendLocalVideoFrame(base64Frame: String) {
+        repository.sendLocalVideoFrame(base64Frame)
+    }
+
+    fun banUser(
+        targetId: String,
+        reason: String,
+        durationMs: Long = 0L,
+        adminNotes: String = "",
+        bannedUserNumber: String = "",
+    ) {
+        viewModelScope.launch {
+            repository.banUser(targetId, reason, durationMs, adminNotes, bannedUserNumber)
+        }
+    }
+
+    suspend fun searchDirectoryUsersForAdmin(query: String): Result<List<DirectoryUser>> =
+        repository.searchDirectoryUsersForAdmin(query)
+
+    fun unbanUser(banId: String) {
+        viewModelScope.launch {
+            repository.unbanUser(banId)
+        }
     }
 
     fun deleteConversation(conversationId: String) {
@@ -646,6 +895,14 @@ class NearChatViewModel(
         }
     }
 
+    fun clearAllDataForUnlinkedLogout(onComplete: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.clearAllDataForUnlinkedLogout()
+            clearInternetSearchState()
+            onComplete()
+        }
+    }
+
     fun dismissStatusMessage() {
         mesh.clearStatusMessage()
         repository.clearRelayStatusMessage()
@@ -654,6 +911,14 @@ class NearChatViewModel(
     fun dismissRelayStatusMessage() {
         repository.clearRelayStatusMessage()
     }
+
+    private data class BaseDataSnapshot(
+        val profile: UserProfile,
+        val conversations: List<ConversationEntity>,
+        val peers: List<PeerEntity>,
+        val onlineUuids: Set<String>,
+        val rooms: List<DiscoveredRoom>,
+    )
 
     private data class MeshSnapshot(
         val isRadarActive: Boolean,
@@ -686,10 +951,12 @@ class NearChatViewModel(
         val checkingVerif: Boolean,
     )
 
-    private data class StoriesSnapshot(
+    private data class StoriesAndCallSnapshot(
         val stories: List<StoryItem>,
         val selectedStory: StoryItem?,
         val showCreate: Boolean,
+        val reportLogs: List<UserReportDoc>,
+        val callState: ChatRepository.ActiveCallState?,
     )
 
     class Factory(private val repository: ChatRepository) : ViewModelProvider.Factory {

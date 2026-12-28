@@ -61,9 +61,6 @@ import com.example.data.local.ConversationEntity
 import com.example.data.local.ConversationType
 import com.example.data.local.EphemeralPreset
 import com.example.data.local.TransportMode
-import com.example.data.preferences.UserProfile
-import com.example.data.remote.StoryItem
-import androidx.compose.ui.graphics.Color
 import com.example.ui.components.PeerAvatar
 import com.example.ui.i18n.appStr
 import com.example.ui.state.ConversationFilter
@@ -83,8 +80,7 @@ fun ChatsListScreen(
     onOpenRadar: () -> Unit,
     onOpenQuickActions: () -> Unit,
     onOpenAddPerson: () -> Unit,
-    onAddStory: () -> Unit,
-    onSelectStory: (StoryItem) -> Unit,
+    onOpenProfile: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val extendedColors = LocalNearChatColors.current
@@ -143,16 +139,16 @@ fun ChatsListScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f),
+                ) {
                     Text(
                         text = appStr(R.string.app_name),
-                        style = MaterialTheme.typography.headlineMedium,
+                        style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = appStr(R.string.chats_subtitle),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
 
@@ -219,20 +215,27 @@ fun ChatsListScreen(
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
+
+                    PeerAvatar(
+                        displayName = uiState.profile.nickname.ifBlank { "You" },
+                        colorIndex = uiState.profile.avatarColorIndex,
+                        size = 40.dp,
+                        borderId = uiState.profile.avatarBorderId,
+                        photoPath = uiState.profile.avatarPhotoPath,
+                        thumbnailBase64 = uiState.profile.avatarThumbnailBase64,
+                        isOnline = true,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onOpenProfile)
+                            .testTag("header_profile_button"),
+                    )
                 }
             }
-
-            Spacer(Modifier.height(14.dp))
-
-            WhatsAppStoriesRow(
-                profile = uiState.profile,
-                stories = uiState.stories,
-                onAddStory = onAddStory,
-                onSelectStory = onSelectStory,
-            )
 
             Spacer(Modifier.height(14.dp))
 
@@ -612,83 +615,6 @@ private fun EmptyChatsState(
                 ) {
                     Text(appStr(R.string.chats_empty_find_nearby))
                 }
-            }
-        }
-    }
-}
-
-@Composable
-fun WhatsAppStoriesRow(
-    profile: UserProfile,
-    stories: List<StoryItem>,
-    onAddStory: () -> Unit,
-    onSelectStory: (StoryItem) -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.clickable(onClick = onAddStory),
-        ) {
-            Box(contentAlignment = Alignment.BottomEnd) {
-                PeerAvatar(
-                    displayName = profile.nickname.ifBlank { "You" },
-                    colorIndex = profile.avatarColorIndex,
-                    size = 64.dp,
-                    borderId = profile.avatarBorderId,
-                    photoPath = profile.avatarPhotoPath,
-                    thumbnailBase64 = profile.avatarThumbnailBase64,
-                )
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(22.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Filled.Add,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(14.dp),
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = appStr(R.string.stories_my_story),
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 1,
-            )
-        }
-
-        stories.forEach { story ->
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.clickable { onSelectStory(story) },
-            ) {
-                PeerAvatar(
-                    displayName = story.authorName,
-                    colorIndex = story.authorColorIndex,
-                    size = 64.dp,
-                    borderId = story.authorBorderId,
-                    thumbnailBase64 = story.authorThumbnailBase64,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = story.authorName,
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.width(64.dp),
-                    textAlign = TextAlign.Center,
-                )
             }
         }
     }

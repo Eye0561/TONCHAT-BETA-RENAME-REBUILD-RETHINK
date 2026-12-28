@@ -29,19 +29,24 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
@@ -53,10 +58,14 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Report
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.Wallpaper
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -65,7 +74,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -98,9 +107,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -113,20 +124,28 @@ import com.example.data.local.MessageStatus
 import com.example.data.local.MessageType
 import com.example.data.local.TransportMode
 import com.example.data.preferences.AvatarBordersCatalog
+import com.example.data.preferences.BorderIds
 import com.example.media.VoiceAudioController
 import com.example.media.VoicePlaybackState
+import com.example.ui.components.CompactHeaderBadges
+import com.example.ui.components.GroupMemberItem
+import com.example.ui.components.GroupProfileDialog
 import com.example.ui.components.PeerAvatar
 import com.example.ui.components.ProfileViewDialog
 import com.example.ui.components.ProfileViewPayload
+import com.example.ui.components.ReportDialog
 import com.example.ui.components.SafetyFingerprintDialog
 import com.example.ui.components.StickerDrawerPanel
 import com.example.ui.components.StickerMakerDialog
 import com.example.ui.components.StickerMessageContent
+import com.example.ui.components.ChatWallpaperBackground
+import com.example.ui.components.WallpaperPickerDialog
 import com.example.ui.i18n.LocalAppResources
 import com.example.ui.i18n.appStr
 import com.example.ui.state.NearChatViewModel
 import com.example.ui.theme.LocalNearChatColors
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -140,6 +159,7 @@ fun ChatDetailScreen(
     viewModel: NearChatViewModel,
     showBackButton: Boolean,
     onBack: () -> Unit,
+    onOpenRadar: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -165,6 +185,11 @@ fun ChatDetailScreen(
     var previewImagePath by remember { mutableStateOf<String?>(null) }
     var showStickerDrawer by remember { mutableStateOf(false) }
     var showStickerMaker by remember { mutableStateOf(false) }
+    var reportTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var pendingCallType by remember { mutableStateOf<String?>(null) }
+    var showWallpaperDialog by remember { mutableStateOf(false) }
+    var isLoadingOlderMessages by remember(conversationId) { mutableStateOf(false) }
+    var canLoadOlderMessages by remember(conversationId) { mutableStateOf(true) }
 
     var hasAudioPermission by remember {
         mutableStateOf(
@@ -180,6 +205,7 @@ fun ChatDetailScreen(
     val holdMicHintMsg = appStr(R.string.voice_hold_hint)
     val micPermissionDeniedMsg = appStr(R.string.voice_permission_denied)
     val micUnavailableMsg = appStr(R.string.voice_record_error)
+    val callPermissionMsg = appStr(R.string.call_permission_needed)
 
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -190,6 +216,49 @@ fun ChatDetailScreen(
             }
         },
     )
+
+    val callPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+        onResult = { results ->
+            val audioGranted = results[Manifest.permission.RECORD_AUDIO]
+                ?: (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+            hasAudioPermission = audioGranted
+            val reqType = pendingCallType
+            pendingCallType = null
+            if (reqType != null) {
+                val cameraGranted = reqType != "VIDEO" ||
+                    (results[Manifest.permission.CAMERA]
+                        ?: (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED))
+                if (audioGranted && cameraGranted) {
+                    viewModel.startCall(conversationId, reqType)
+                } else {
+                    scope.launch { snackbarHostState.showSnackbar(callPermissionMsg) }
+                }
+            }
+        },
+    )
+
+    val initiateCall: (String) -> Unit = { callType ->
+        val audioOk = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        val cameraOk = callType != "VIDEO" || ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (audioOk && cameraOk) {
+            viewModel.startCall(conversationId, callType)
+        } else {
+            pendingCallType = callType
+            val needed = if (callType == "VIDEO") {
+                arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+            } else {
+                arrayOf(Manifest.permission.RECORD_AUDIO)
+            }
+            callPermissionLauncher.launch(needed)
+        }
+    }
 
     LaunchedEffect(conversationId, messages.size) {
         viewModel.markConversationRead(conversationId)
@@ -261,6 +330,32 @@ fun ChatDetailScreen(
         isRoom -> uiState.connectedSessions.isNotEmpty()
         else -> conv.peerUuid in uiState.onlinePeerUuids
     }
+    val peerEntity = remember(uiState.peers, conv?.peerUuid) {
+        uiState.peers.firstOrNull { it.peerUuid == conv?.peerUuid }
+    }
+    val peerSession = remember(uiState.connectedSessions, conv?.peerUuid, conv?.peerUserNumber) {
+        uiState.connectedSessions.values.firstOrNull { session ->
+            (conv?.peerUuid != null && session.peerUuid == conv.peerUuid) ||
+                (!conv?.peerUserNumber.isNullOrBlank() && session.userNumber == conv?.peerUserNumber)
+        }
+    }
+    val peerAvatarThumb = remember(conv?.avatarThumbnailBase64, peerEntity?.avatarThumbnailBase64, peerSession?.avatarBase64) {
+        conv?.avatarThumbnailBase64
+            ?: peerEntity?.avatarThumbnailBase64
+            ?: peerSession?.avatarBase64
+    }
+    val peerBadges = remember(peerEntity?.badgesCsv, peerSession?.badges) {
+        val fromEntity = peerEntity?.badgesCsv
+            ?.split(",")
+            ?.map { it.trim() }
+            ?.filter { it.isNotBlank() }
+            .orEmpty()
+        val fromSession = peerSession?.badges.orEmpty()
+        (fromEntity + fromSession).toSet()
+    }
+    val myBadges = remember(uiState.profile.earnedBadgeIds) {
+        uiState.profile.earnedBadgeIds
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -299,19 +394,28 @@ fun ChatDetailScreen(
                                 colorIndex = conv.avatarColorIndex,
                                 size = 40.dp,
                                 borderId = conv.avatarBorderId,
-                                thumbnailBase64 = conv.avatarThumbnailBase64,
+                                thumbnailBase64 = peerAvatarThumb,
                                 isOnline = isConnected,
                                 isGroup = isRoom,
                             )
                             Spacer(Modifier.width(12.dp))
-                            Column {
-                                Text(
-                                    text = conv.title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                            Column(modifier = Modifier.weight(1f, fill = false)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = conv.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    if (!isRoom && peerBadges.isNotEmpty()) {
+                                        CompactHeaderBadges(badgeIds = peerBadges)
+                                    }
+                                }
                                 Text(
                                     text = when {
                                         isInternet && isRoom && isConnected -> appStr(R.string.chat_e2ee_internet_room, conv.roomCode.orEmpty())
@@ -339,31 +443,30 @@ fun ChatDetailScreen(
                     if (conv != null) {
                         val ttl = conv.ephemeralTtlSeconds
                         IconButton(
-                            onClick = { showSafetyDialog = true },
-                            modifier = Modifier.testTag("chat_e2ee_lock_button"),
+                            onClick = { initiateCall("VOICE") },
+                            modifier = Modifier.testTag("chat_voice_call_button"),
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Lock,
-                                contentDescription = appStr(R.string.chat_e2ee_verify_cd),
-                                tint = LocalNearChatColors.current.connectedSignal,
+                                imageVector = Icons.Filled.Call,
+                                contentDescription = appStr(R.string.voice_call_btn),
+                                tint = MaterialTheme.colorScheme.primary,
                             )
                         }
                         IconButton(
-                            onClick = { showEphemeralSheet = true },
-                            modifier = Modifier.testTag("chat_ephemeral_button"),
+                            onClick = { initiateCall("VIDEO") },
+                            modifier = Modifier.testTag("chat_video_call_button"),
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Timer,
-                                contentDescription = appStr(R.string.action_ephemeral_timer),
-                                tint = if (ttl != EphemeralPreset.OFF) {
-                                    LocalNearChatColors.current.ephemeralAccent
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
+                                imageVector = Icons.Filled.Videocam,
+                                contentDescription = appStr(R.string.video_call_btn),
+                                tint = MaterialTheme.colorScheme.primary,
                             )
                         }
                         Box {
-                            IconButton(onClick = { showMenu = true }) {
+                            IconButton(
+                                onClick = { showMenu = true },
+                                modifier = Modifier.testTag("chat_more_menu_button"),
+                            ) {
                                 Icon(
                                     imageVector = Icons.Filled.MoreVert,
                                     contentDescription = appStr(R.string.chat_options_cd),
@@ -382,6 +485,39 @@ fun ChatDetailScreen(
                                     },
                                 )
                                 DropdownMenuItem(
+                                    text = { Text(appStr(R.string.chat_menu_wallpaper)) },
+                                    leadingIcon = { Icon(Icons.Filled.Wallpaper, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        showWallpaperDialog = true
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        val ttlSuffix = if (ttl != EphemeralPreset.OFF) {
+                                            " (${EphemeralPreset.label(ttl)})"
+                                        } else {
+                                            ""
+                                        }
+                                        Text("${appStr(R.string.chat_menu_timer)}$ttlSuffix")
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Filled.Timer,
+                                            contentDescription = null,
+                                            tint = if (ttl != EphemeralPreset.OFF) {
+                                                LocalNearChatColors.current.ephemeralAccent
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                        )
+                                    },
+                                    onClick = {
+                                        showMenu = false
+                                        showEphemeralSheet = true
+                                    },
+                                )
+                                DropdownMenuItem(
                                     text = { Text(appStr(R.string.chat_menu_safety)) },
                                     leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
                                     onClick = {
@@ -390,11 +526,17 @@ fun ChatDetailScreen(
                                     },
                                 )
                                 DropdownMenuItem(
-                                    text = { Text(appStr(R.string.chat_menu_timer)) },
-                                    leadingIcon = { Icon(Icons.Filled.Timer, contentDescription = null) },
+                                    text = { Text(appStr(R.string.action_report)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Filled.Report,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error,
+                                        )
+                                    },
                                     onClick = {
                                         showMenu = false
-                                        showEphemeralSheet = true
+                                        reportTarget = (conv.peerUuid ?: conv.conversationId) to conv.title
                                     },
                                 )
                                 DropdownMenuItem(
@@ -422,17 +564,26 @@ fun ChatDetailScreen(
                 if (conv != null && !isConnected) {
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (!isInternet) {
+                                    Modifier.clickable { onOpenRadar() }
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .testTag("chat_offline_banner"),
                     ) {
                         Text(
                             text = when {
                                 isInternet -> appStr(R.string.chat_banner_internet_signin)
-                                isRoom -> appStr(R.string.chat_banner_room_empty)
-                                else -> appStr(R.string.chat_banner_peer_offline, conv.title)
+                                isRoom -> "${appStr(R.string.chat_banner_room_empty)} · Tap to open Radar"
+                                else -> "${appStr(R.string.chat_banner_peer_offline, conv.title)} · Tap to open Radar"
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                            color = if (!isInternet) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         )
                     }
                 }
@@ -673,47 +824,116 @@ fun ChatDetailScreen(
             }
         },
     ) { innerPadding ->
-        LazyColumn(
-            state = listState,
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(vertical = 12.dp),
+                .padding(innerPadding),
         ) {
-            items(
-                items = messages,
-                key = { it.messageId },
-            ) { msg ->
-                when (msg.type) {
-                    MessageType.SYSTEM -> {
-                        SystemMessagePill(text = msg.body)
-                    }
-                    else -> {
-                        ChatMessageBubble(
-                            message = msg,
-                            showSenderName = isRoom && !msg.isFromMe,
-                            nowMillis = nowMillis,
-                            playbackState = voicePlaybackState,
-                            onToggleVoicePlay = { msgId, path ->
-                                viewModel.toggleVoicePlayback(msgId, path)
-                            },
-                            onSeekVoice = { msgId, fraction ->
-                                viewModel.seekVoicePlayback(msgId, fraction)
-                            },
-                            onImageClick = { path -> previewImagePath = path },
-                            onFileClick = { fileMsg ->
-                                openReceivedFile(
-                                    context = context,
-                                    appResources = appResources,
-                                    message = fileMsg,
-                                    onError = { err ->
-                                        scope.launch { snackbarHostState.showSnackbar(err) }
-                                    },
+            ChatWallpaperBackground(
+                wallpaperPath = uiState.profile.chatWallpaperPath,
+                preset = uiState.profile.chatWallpaperPreset,
+                dimAlpha = uiState.profile.chatWallpaperDim,
+                modifier = Modifier.fillMaxSize(),
+            )
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(vertical = 12.dp),
+            ) {
+                if (isInternet && canLoadOlderMessages && messages.size >= 30) {
+                    item(key = "load_older_messages") {
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    if (!isLoadingOlderMessages) {
+                                        isLoadingOlderMessages = true
+                                        scope.launch {
+                                            val hasMore = viewModel.loadOlderInternetMessages(conversationId)
+                                            canLoadOlderMessages = hasMore
+                                            isLoadingOlderMessages = false
+                                        }
+                                    }
+                                },
+                                enabled = !isLoadingOlderMessages,
+                                modifier = Modifier.testTag("load_older_messages_button"),
+                            ) {
+                                Text(
+                                    text = appStr(
+                                        if (isLoadingOlderMessages) R.string.loading_older_messages
+                                        else R.string.load_older_messages
+                                    ),
+                                    style = MaterialTheme.typography.labelMedium,
                                 )
-                            },
-                        )
+                            }
+                        }
+                    }
+                }
+                items(
+                    items = messages,
+                    key = { it.messageId },
+                ) { msg ->
+                    when (msg.type) {
+                        MessageType.SYSTEM -> {
+                            SystemMessagePill(text = msg.body)
+                        }
+                        else -> {
+                            val senderPeer = if (msg.isFromMe) null else uiState.peers.firstOrNull { it.peerUuid == msg.senderPeerUuid }
+                            val senderSession = if (msg.isFromMe) null else uiState.connectedSessions.values.firstOrNull { it.peerUuid == msg.senderPeerUuid }
+                            val senderPhotoPath = if (msg.isFromMe) uiState.profile.avatarPhotoPath else null
+                            val senderThumbB64 = if (msg.isFromMe) {
+                                uiState.profile.avatarThumbnailBase64
+                            } else {
+                                senderPeer?.avatarThumbnailBase64
+                                    ?: senderSession?.avatarBase64
+                                    ?: if (!isRoom) peerAvatarThumb else null
+                            }
+                            val senderBadges = if (msg.isFromMe) {
+                                myBadges
+                            } else {
+                                val fromPeer = senderPeer?.badgesCsv
+                                    ?.split(",")
+                                    ?.map { it.trim() }
+                                    ?.filter { it.isNotBlank() }
+                                    .orEmpty()
+                                val fromSession = senderSession?.badges.orEmpty()
+                                (fromPeer + fromSession + if (!isRoom) peerBadges else emptySet()).toSet()
+                            }
+                            val senderBorder = if (msg.isFromMe) uiState.profile.avatarBorderId else msg.senderBorderId
+
+                            ChatMessageBubble(
+                                message = msg,
+                                showSenderName = isRoom && !msg.isFromMe,
+                                senderPhotoPath = senderPhotoPath,
+                                senderThumbnailBase64 = senderThumbB64,
+                                senderBorderId = senderBorder,
+                                senderBadges = senderBadges,
+                                nowMillis = nowMillis,
+                                playbackState = voicePlaybackState,
+                                onToggleVoicePlay = { msgId, path ->
+                                    viewModel.toggleVoicePlayback(msgId, path)
+                                },
+                                onSeekVoice = { msgId, fraction ->
+                                    viewModel.seekVoicePlayback(msgId, fraction)
+                                },
+                                onImageClick = { path -> previewImagePath = path },
+                                onFileClick = { fileMsg ->
+                                    openReceivedFile(
+                                        context = context,
+                                        appResources = appResources,
+                                        message = fileMsg,
+                                        onError = { err ->
+                                            scope.launch { snackbarHostState.showSnackbar(err) }
+                                        },
+                                    )
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -736,21 +956,238 @@ fun ChatDetailScreen(
     }
 
     if (showPeerProfile && conv != null) {
-        ProfileViewDialog(
-            payload = ProfileViewPayload(
-                displayName = conv.title,
-                userNumber = conv.peerUserNumber.orEmpty(),
+        if (isRoom) {
+            val myUid = uiState.currentUser?.uid ?: uiState.profile.peerUuid
+            val parsedRoles = remember(conv.memberRolesJson) {
+                runCatching {
+                    Json.decodeFromString<Map<String, String>>(conv.memberRolesJson)
+                }.getOrDefault(emptyMap())
+            }
+            val parsedBlockedIds = remember(conv.blockedPeerIdsJson) {
+                runCatching {
+                    Json.decodeFromString<List<String>>(conv.blockedPeerIdsJson)
+                }.getOrDefault(emptyList())
+            }
+            val parsedDirectory = remember(conv.memberDirectoryJson) {
+                if (conv.memberDirectoryJson.isBlank()) {
+                    emptyMap()
+                } else {
+                    runCatching {
+                        Json.decodeFromString<List<com.example.data.remote.GroupMemberSnapshot>>(
+                            conv.memberDirectoryJson
+                        ).associateBy { it.id }
+                    }.getOrDefault(emptyMap())
+                }
+            }
+            val effectiveRoles = remember(parsedRoles, myUid, uiState.profile.peerUuid) {
+                if (parsedRoles.isEmpty()) {
+                    mapOf(myUid to "OWNER")
+                } else {
+                    parsedRoles
+                }
+            }
+            val myRole = effectiveRoles[myUid] ?: effectiveRoles[uiState.profile.peerUuid] ?: "OWNER"
+            val canManageGroup = myRole == "OWNER" || myRole == "ADMIN"
+            val defaultMemberName = appStr(R.string.onboarding_default_name)
+
+            fun resolveMemberItem(id: String, role: String): GroupMemberItem {
+                if (id == myUid || id == uiState.profile.peerUuid) {
+                    return GroupMemberItem(
+                        id = id,
+                        name = uiState.profile.nickname.ifBlank { defaultMemberName },
+                        userNumber = uiState.profile.userNumber,
+                        role = role,
+                        colorIndex = uiState.profile.avatarColorIndex,
+                        borderId = uiState.profile.avatarBorderId,
+                        badges = uiState.profile.earnedBadgeIds.toList(),
+                        avatarThumbnailBase64 = uiState.profile.avatarThumbnailBase64,
+                        isMe = true,
+                    )
+                }
+                val peer = uiState.peers.firstOrNull { it.peerUuid == id }
+                val session = uiState.connectedSessions.values.firstOrNull { it.peerUuid == id }
+                val snap = parsedDirectory[id]
+                return GroupMemberItem(
+                    id = id,
+                    name = peer?.nickname?.takeIf { it.isNotBlank() }
+                        ?: session?.nickname?.takeIf { it.isNotBlank() }
+                        ?: snap?.name?.takeIf { it.isNotBlank() }
+                        ?: "Member ${id.take(6)}",
+                    userNumber = peer?.userNumber?.takeIf { it.isNotBlank() }
+                        ?: session?.userNumber?.takeIf { it.isNotBlank() }
+                        ?: snap?.userNumber.orEmpty(),
+                    role = role,
+                    colorIndex = peer?.avatarColorIndex
+                        ?: session?.avatarColorIndex
+                        ?: snap?.colorIndex
+                        ?: 0,
+                    borderId = peer?.avatarBorderId
+                        ?: session?.avatarBorderId
+                        ?: snap?.borderId
+                        ?: BorderIds.CLASSIC,
+                    badges = peer?.badgesCsv
+                        ?.split(",")
+                        ?.map { it.trim() }
+                        ?.filter { it.isNotBlank() }
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: snap?.badges.orEmpty(),
+                    avatarThumbnailBase64 = peer?.avatarThumbnailBase64
+                        ?: session?.avatarBase64
+                        ?: snap?.avatarThumbnailBase64,
+                    isMe = false,
+                )
+            }
+
+            val allCandidateIds = remember(
+                effectiveRoles,
+                parsedDirectory,
+                conv.peerUuid,
+                myUid,
+                uiState.connectedSessions,
+                parsedBlockedIds,
+            ) {
+                buildSet {
+                    add(myUid)
+                    addAll(effectiveRoles.keys)
+                    addAll(parsedDirectory.keys)
+                    conv.peerUuid?.takeIf { it.isNotBlank() }?.let { add(it) }
+                    uiState.connectedSessions.values.mapNotNull { it.peerUuid }.forEach { add(it) }
+                }.filterNot { it in parsedBlockedIds }
+            }
+
+            val memberItems = remember(
+                allCandidateIds,
+                effectiveRoles,
+                parsedDirectory,
+                uiState.peers,
+                uiState.connectedSessions,
+                uiState.profile,
+            ) {
+                allCandidateIds.map { id ->
+                    val role = effectiveRoles[id] ?: if (id == myUid && parsedRoles.isEmpty()) "OWNER" else "MEMBER"
+                    resolveMemberItem(id, role)
+                }
+            }
+            val blockedItems = remember(parsedBlockedIds, effectiveRoles, parsedDirectory, uiState.peers, uiState.connectedSessions) {
+                parsedBlockedIds.map { id ->
+                    resolveMemberItem(id, effectiveRoles[id] ?: "MEMBER")
+                }
+            }
+
+            GroupProfileDialog(
+                groupTitle = conv.title,
+                roomCode = conv.roomCode,
                 colorIndex = conv.avatarColorIndex,
                 borderId = conv.avatarBorderId,
                 avatarThumbnailBase64 = conv.avatarThumbnailBase64,
                 bannerThumbnailBase64 = conv.bannerThumbnailBase64,
-                isOnline = isConnected,
-                isGroup = isRoom,
-                isInternet = isInternet,
-                safetyFingerprint = safetyFingerprint,
-                roomCode = conv.roomCode,
-            ),
-            onDismiss = { showPeerProfile = false },
+                currentDescription = conv.groupDescription,
+                members = memberItems,
+                blockedMembers = blockedItems,
+                canManageGroup = canManageGroup,
+                onSaveDescription = { newDesc ->
+                    viewModel.updateGroupMetadata(
+                        conversationId = conversationId,
+                        description = newDesc,
+                        memberRoles = effectiveRoles,
+                        blockedUids = parsedBlockedIds,
+                    )
+                },
+                onSaveGroupAvatar = { bitmap ->
+                    viewModel.updateGroupAvatarBitmap(conversationId, bitmap)
+                },
+                onClearGroupAvatar = {
+                    viewModel.clearGroupAvatar(conversationId)
+                },
+                onSaveGroupBanner = { bitmap ->
+                    viewModel.updateGroupBannerBitmap(conversationId, bitmap)
+                },
+                onClearGroupBanner = {
+                    viewModel.clearGroupBanner(conversationId)
+                },
+                onUpdateMemberRole = { memberId, newRole ->
+                    val updatedRoles = effectiveRoles.toMutableMap().apply {
+                        put(memberId, newRole)
+                    }
+                    viewModel.updateGroupMetadata(
+                        conversationId = conversationId,
+                        description = conv.groupDescription,
+                        memberRoles = updatedRoles,
+                        blockedUids = parsedBlockedIds,
+                    )
+                },
+                onBlockMember = { memberId ->
+                    val updatedBlocked = (parsedBlockedIds + memberId).distinct()
+                    viewModel.updateGroupMetadata(
+                        conversationId = conversationId,
+                        description = conv.groupDescription,
+                        memberRoles = effectiveRoles,
+                        blockedUids = updatedBlocked,
+                    )
+                },
+                onUnblockMember = { memberId ->
+                    val updatedBlocked = parsedBlockedIds.filterNot { it == memberId }
+                    viewModel.updateGroupMetadata(
+                        conversationId = conversationId,
+                        description = conv.groupDescription,
+                        memberRoles = effectiveRoles,
+                        blockedUids = updatedBlocked,
+                    )
+                },
+                onReportMember = { memberId, memberName ->
+                    reportTarget = memberId to memberName
+                },
+                onDismiss = { showPeerProfile = false },
+            )
+        } else {
+            ProfileViewDialog(
+                payload = ProfileViewPayload(
+                    displayName = conv.title,
+                    userNumber = conv.peerUserNumber ?: peerEntity?.userNumber.orEmpty(),
+                    bio = peerEntity?.bio.orEmpty(),
+                    socialLink = peerEntity?.socialLink.orEmpty(),
+                    gender = peerEntity?.gender.orEmpty(),
+                    colorIndex = conv.avatarColorIndex,
+                    borderId = conv.avatarBorderId,
+                    earnedBadgeIds = peerBadges,
+                    avatarThumbnailBase64 = conv.avatarThumbnailBase64,
+                    bannerThumbnailBase64 = conv.bannerThumbnailBase64,
+                    animatedBannerStyle = peerEntity?.animatedBannerStyle ?: "none",
+                    isOnline = isConnected,
+                    isGroup = false,
+                    isInternet = isInternet,
+                    safetyFingerprint = safetyFingerprint,
+                    roomCode = conv.roomCode,
+                ),
+                onVoiceCall = {
+                    showPeerProfile = false
+                    initiateCall("VOICE")
+                },
+                onVideoCall = {
+                    showPeerProfile = false
+                    initiateCall("VIDEO")
+                },
+                onReportUser = {
+                    showPeerProfile = false
+                    reportTarget = (conv.peerUuid ?: conv.conversationId) to conv.title
+                },
+                onDismiss = { showPeerProfile = false },
+            )
+        }
+    }
+
+    val currentReport = reportTarget
+    if (currentReport != null) {
+        ReportDialog(
+            targetName = currentReport.second,
+            onDismiss = { reportTarget = null },
+            onSubmitReport = { reason ->
+                viewModel.submitReport(currentReport.first, currentReport.second, reason)
+                reportTarget = null
+                scope.launch {
+                    snackbarHostState.showSnackbar("Report submitted securely")
+                }
+            },
         )
     }
 
@@ -765,28 +1202,110 @@ fun ChatDetailScreen(
         )
     }
 
-    if (showDeleteConfirm) {
-        AlertDialog(
-            onDismissRequest = { showDeleteConfirm = false },
-            title = { Text(appStr(R.string.chat_delete_title)) },
-            text = { Text(appStr(R.string.chat_delete_desc)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showDeleteConfirm = false
-                        viewModel.deleteConversation(conversationId)
-                        onBack()
-                    }
-                ) {
-                    Text(appStr(R.string.action_delete), color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text(appStr(R.string.action_cancel))
-                }
-            },
+    if (showWallpaperDialog) {
+        WallpaperPickerDialog(
+            currentPath = uiState.profile.chatWallpaperPath,
+            currentPreset = uiState.profile.chatWallpaperPreset,
+            currentDim = uiState.profile.chatWallpaperDim,
+            onPickPhotoUri = viewModel::setChatWallpaperUri,
+            onSelectPreset = viewModel::selectChatWallpaperPreset,
+            onChangeDim = viewModel::setChatWallpaperDim,
+            onClearWallpaper = viewModel::clearChatWallpaper,
+            onDismiss = { showWallpaperDialog = false },
         )
+    }
+
+    if (showDeleteConfirm) {
+        Dialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("delete_chat_fullscreen_dialog"),
+                color = MaterialTheme.colorScheme.background,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        IconButton(onClick = { showDeleteConfirm = false }) {
+                            Icon(Icons.Filled.Close, contentDescription = appStr(R.string.action_cancel))
+                        }
+                    }
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier.size(72.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.DeleteForever,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(36.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            text = appStr(R.string.chat_delete_title),
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                        )
+                        Text(
+                            text = appStr(R.string.chat_delete_desc),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        OutlinedButton(
+                            onClick = { showDeleteConfirm = false },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(52.dp),
+                        ) {
+                            Text(appStr(R.string.action_cancel))
+                        }
+                        Button(
+                            onClick = {
+                                showDeleteConfirm = false
+                                viewModel.deleteConversation(conversationId)
+                                onBack()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(52.dp)
+                                .testTag("confirm_delete_chat_button"),
+                        ) {
+                            Text(appStr(R.string.action_delete))
+                        }
+                    }
+                }
+            }
+        }
     }
 
     if (showSafetyDialog && conv != null) {
@@ -801,29 +1320,37 @@ fun ChatDetailScreen(
     }
 
     if (previewImagePath != null) {
-        Dialog(onDismissRequest = { previewImagePath = null }) {
+        Dialog(
+            onDismissRequest = { previewImagePath = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
             Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("photo_preview_fullscreen_dialog"),
+                color = Color.Black,
             ) {
-                Box {
+                Box(modifier = Modifier.fillMaxSize()) {
                     AsyncImage(
                         model = File(previewImagePath!!),
                         contentDescription = appStr(R.string.chat_full_photo_cd),
                         contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(420.dp),
+                        modifier = Modifier.fillMaxSize(),
                     )
                     IconButton(
                         onClick = { previewImagePath = null },
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(8.dp)
+                            .statusBarsPadding()
+                            .padding(16.dp)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)),
+                            .background(Color.Black.copy(alpha = 0.6f)),
                     ) {
-                        Icon(Icons.Filled.Close, contentDescription = appStr(R.string.chat_close_photo_cd))
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = appStr(R.string.chat_close_photo_cd),
+                            tint = Color.White,
+                        )
                     }
                 }
             }
@@ -855,6 +1382,10 @@ private fun SystemMessagePill(text: String) {
 private fun ChatMessageBubble(
     message: MessageEntity,
     showSenderName: Boolean,
+    senderPhotoPath: String? = null,
+    senderThumbnailBase64: String? = null,
+    senderBorderId: String = message.senderBorderId,
+    senderBadges: Set<String> = emptySet(),
     nowMillis: Long,
     playbackState: VoicePlaybackState,
     onToggleVoicePlay: (String, String) -> Unit,
@@ -893,12 +1424,14 @@ private fun ChatMessageBubble(
         horizontalArrangement = if (isMe) Arrangement.End else Arrangement.Start,
         verticalAlignment = Alignment.Bottom,
     ) {
-        if (showSenderName) {
+        if (!isMe) {
             PeerAvatar(
                 displayName = message.senderName,
                 colorIndex = message.senderAvatarColorIndex,
-                size = 32.dp,
-                borderId = message.senderBorderId,
+                size = 30.dp,
+                borderId = senderBorderId,
+                photoPath = senderPhotoPath,
+                thumbnailBase64 = senderThumbnailBase64,
             )
             Spacer(Modifier.width(8.dp))
         }
@@ -907,7 +1440,7 @@ private fun ChatMessageBubble(
             shape = bubbleShape,
             color = bubbleColor,
             tonalElevation = if (isMe || isSticker) 0.dp else 1.dp,
-            modifier = Modifier.widthIn(max = 304.dp),
+            modifier = Modifier.widthIn(max = 264.dp),
         ) {
             Column(
                 modifier = if (isSticker) {
@@ -917,13 +1450,23 @@ private fun ChatMessageBubble(
                 },
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                if (showSenderName && !isSticker) {
-                    Text(
-                        text = message.senderName,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                if ((showSenderName || (!isMe && senderBadges.isNotEmpty())) && !isSticker) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (showSenderName) {
+                            Text(
+                                text = message.senderName,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        if (senderBadges.isNotEmpty()) {
+                            CompactHeaderBadges(badgeIds = senderBadges)
+                        }
+                    }
                 }
 
                 when (message.type) {
@@ -1198,6 +1741,18 @@ private fun ChatMessageBubble(
                 }
             }
         }
+
+        if (isMe) {
+            Spacer(Modifier.width(8.dp))
+            PeerAvatar(
+                displayName = message.senderName,
+                colorIndex = message.senderAvatarColorIndex,
+                size = 30.dp,
+                borderId = senderBorderId,
+                photoPath = senderPhotoPath,
+                thumbnailBase64 = senderThumbnailBase64,
+            )
+        }
     }
 }
 
@@ -1296,7 +1851,6 @@ private fun MessageStatusCheckIcon(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun EphemeralTimerBottomSheet(
     currentTtl: Int,
@@ -1311,39 +1865,71 @@ private fun EphemeralTimerBottomSheet(
         Triple(EphemeralPreset.ON_DISCONNECT, appStr(R.string.ephemeral_exit_title), appStr(R.string.ephemeral_exit_desc)),
     )
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
+                .fillMaxSize()
+                .testTag("ephemeral_timer_fullscreen_dialog"),
+            color = MaterialTheme.colorScheme.background,
         ) {
-            Text(
-                text = appStr(R.string.ephemeral_title),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = appStr(R.string.ephemeral_subtitle),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(12.dp))
-            options.forEach { (ttl, title, subtitle) ->
-                ListItem(
-                    headlineContent = { Text(title, fontWeight = FontWeight.Medium) },
-                    supportingContent = { Text(subtitle) },
-                    leadingContent = {
-                        RadioButton(
-                            selected = currentTtl == ttl,
-                            onClick = { onSelect(ttl) },
-                        )
-                    },
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onSelect(ttl) },
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = appStr(R.string.ephemeral_title),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Filled.Close, contentDescription = appStr(R.string.action_cancel))
+                    }
+                }
+                Text(
+                    text = appStr(R.string.ephemeral_subtitle),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Spacer(Modifier.height(4.dp))
+                options.forEach { (ttl, title, subtitle) ->
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (currentTtl == ttl) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { onSelect(ttl) },
+                    ) {
+                        ListItem(
+                            headlineContent = { Text(title, fontWeight = FontWeight.Medium) },
+                            supportingContent = { Text(subtitle) },
+                            leadingContent = {
+                                RadioButton(
+                                    selected = currentTtl == ttl,
+                                    onClick = { onSelect(ttl) },
+                                )
+                            },
+                        )
+                    }
+                }
             }
         }
     }

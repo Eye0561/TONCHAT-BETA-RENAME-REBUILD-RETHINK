@@ -59,6 +59,11 @@ data class PeerEntity(
     val publicKeyBase64: String? = null,
     val firebaseUid: String? = null,
     val userNumber: String? = null,
+    val bio: String = "",
+    val socialLink: String = "",
+    val gender: String = "",
+    val badgesCsv: String = "",
+    val animatedBannerStyle: String = "none",
     val lastSeenAt: Long = System.currentTimeMillis(),
 )
 
@@ -82,6 +87,34 @@ data class ConversationEntity(
     val unreadCount: Int = 0,
     val lastMessagePreview: String = "",
     val lastMessageAt: Long = System.currentTimeMillis(),
+    val groupDescription: String = "",
+    val memberRolesJson: String = "",
+    val blockedPeerIdsJson: String = "",
+    val memberDirectoryJson: String = "",
+)
+
+@Entity(
+    tableName = "stories",
+    indices = [Index(value = ["expiresAt"])]
+)
+data class StoryEntity(
+    @PrimaryKey val id: String,
+    val authorUid: String,
+    val authorName: String,
+    val authorAvatarColorIndex: Int = 0,
+    val authorBorderId: String = "classic",
+    val authorBadgesCsv: String = "",
+    val text: String = "",
+    val mediaType: String = "TEXT_GRADIENT",
+    val gradientIndex: Int = 0,
+    val fontStyle: String = "clean",
+    val textAlign: String = "center",
+    val mediaBase64: String? = null,
+    val viewersCsv: String = "",
+    val reactionsJson: String = "",
+    val viewerTimestampsJson: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val expiresAt: Long = System.currentTimeMillis() + 86_400_000L,
 )
 
 @Entity(

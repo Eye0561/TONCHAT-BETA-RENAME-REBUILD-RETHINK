@@ -23,23 +23,39 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Diamond
+import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Report
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -68,8 +84,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -78,8 +96,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
@@ -87,6 +103,7 @@ import com.example.R
 import com.example.data.local.EphemeralPreset
 import com.example.data.p2p.PendingConnection
 import com.example.data.preferences.AvatarBordersCatalog
+import com.example.data.preferences.BadgeIds
 import com.example.data.preferences.BorderIds
 import com.example.ui.i18n.appStr
 import com.example.ui.theme.AvatarPalette
@@ -106,6 +123,95 @@ fun monogramInitials(name: String): String {
         parts.isEmpty() -> "NC"
         parts.size == 1 -> parts[0].take(2).uppercase()
         else -> "${parts[0].first()}${parts[1].first()}".uppercase()
+    }
+}
+
+fun badgeVisualSpec(badgeId: String): Pair<ImageVector, Color> = when (badgeId) {
+    BadgeIds.OG_PIONEER -> Icons.Filled.Star to Color(0xFF3B82F6)
+    BadgeIds.TOP_CHAT -> Icons.Filled.EmojiEvents to Color(0xFFF59E0B)
+    BadgeIds.VOICE_MAESTRO -> Icons.Filled.GraphicEq to Color(0xFF10B981)
+    BadgeIds.STICKER_MASTER -> Icons.Filled.AutoAwesome to Color(0xFFEC4899)
+    BadgeIds.SECURITY_EXPERT -> Icons.Filled.Security to Color(0xFF06B6D4)
+    BadgeIds.STORY_CREATOR -> Icons.Filled.AutoStories to Color(0xFF8B5CF6)
+    BadgeIds.CALL_CHAMPION -> Icons.Filled.Call to Color(0xFF0EA5E9)
+    BadgeIds.DIAMOND_VIP -> Icons.Filled.Diamond to Color(0xFF0284C7)
+    BadgeIds.MASTER_ADMIN -> Icons.Filled.Shield to Color(0xFFE11D48)
+    else -> Icons.Filled.Star to Color(0xFF64748B)
+}
+
+@Composable
+fun CompactHeaderBadges(
+    badgeIds: Collection<String>,
+    modifier: Modifier = Modifier,
+) {
+    val visible = badgeIds.filter { it in BadgeIds.allIds }.take(3)
+    if (visible.isEmpty()) return
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        visible.forEach { id ->
+            val (icon, tint) = badgeVisualSpec(id)
+            val spec = AvatarBordersCatalog.badgeById(id)
+            Surface(
+                shape = CircleShape,
+                color = tint.copy(alpha = 0.16f),
+                modifier = Modifier.size(18.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = spec?.let { appStr(it.nameRes) },
+                        tint = tint,
+                        modifier = Modifier.size(11.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun BadgeChipsRow(
+    badgeIds: Collection<String>,
+    modifier: Modifier = Modifier,
+) {
+    val valid = badgeIds.filter { it in BadgeIds.allIds }.distinct()
+    if (valid.isEmpty()) return
+    FlowRow(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        valid.forEach { id ->
+            val spec = AvatarBordersCatalog.badgeById(id)
+            val (icon, tint) = badgeVisualSpec(id)
+            Surface(
+                shape = RoundedCornerShape(100.dp),
+                color = tint.copy(alpha = 0.15f),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = if (spec != null) appStr(spec.nameRes) else id,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = tint,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -139,11 +245,19 @@ fun PeerAvatar(
         }
     }
 
-    val needsAnimation = showAnimatedBorder && (
-        resolvedBorder == BorderIds.DIAMOND_PRISM ||
-            resolvedBorder == BorderIds.AURORA_MESH ||
-            resolvedBorder == BorderIds.CRYSTAL_HALO
-        )
+    val needsAnimation = showAnimatedBorder && resolvedBorder in setOf(
+        BorderIds.DIAMOND_PRISM,
+        BorderIds.AURORA_MESH,
+        BorderIds.CRYSTAL_HALO,
+        BorderIds.QUANTUM_SINGULARITY,
+        BorderIds.SOLAR_FLARE,
+        BorderIds.OBSIDIAN_VOID,
+        BorderIds.CELESTIAL_CROWN,
+        BorderIds.CYBER_MATRIX,
+        BorderIds.PRISMATIC_NEBULA,
+        BorderIds.ASTRAL_RIPPLE,
+        BorderIds.CRIMSON_ECLIPSE,
+    )
     val rotationDeg = if (needsAnimation) {
         val transition = rememberInfiniteTransition(label = "avatar_border_$resolvedBorder")
         val anim by transition.animateFloat(
@@ -151,7 +265,14 @@ fun PeerAvatar(
             targetValue = 360f,
             animationSpec = infiniteRepeatable(
                 animation = tween(
-                    durationMillis = if (resolvedBorder == BorderIds.DIAMOND_PRISM) 3600 else 5200,
+                    durationMillis = when (resolvedBorder) {
+                        BorderIds.DIAMOND_PRISM -> 3400
+                        BorderIds.PRISMATIC_NEBULA -> 4000
+                        BorderIds.CYBER_MATRIX -> 3000
+                        BorderIds.ASTRAL_RIPPLE -> 4600
+                        BorderIds.CRIMSON_ECLIPSE -> 3800
+                        else -> 5000
+                    },
                     easing = LinearEasing,
                 ),
                 repeatMode = RepeatMode.Restart,
@@ -167,7 +288,6 @@ fun PeerAvatar(
     val innerInset = ringThickness + 1.5.dp
 
     Box(modifier = modifier.size(size)) {
-        // Collectible Avatar Border Ring
         Canvas(modifier = Modifier.fillMaxSize()) {
             val strokePx = ringThickness.toPx()
             val radius = (this.size.minDimension - strokePx) / 2f
@@ -410,10 +530,99 @@ fun PeerAvatar(
                         )
                     }
                 }
+
+                BorderIds.PRISMATIC_NEBULA -> {
+                    drawCircle(
+                        color = Color(0x44EC4899),
+                        radius = radius + strokePx * 0.25f,
+                        center = center,
+                        style = Stroke(width = strokePx * 0.55f),
+                    )
+                    rotate(degrees = rotationDeg, pivot = center) {
+                        drawCircle(
+                            brush = Brush.sweepGradient(
+                                colors = listOf(
+                                    Color(0xFFEC4899),
+                                    Color(0xFF8B5CF6),
+                                    Color(0xFF06B6D4),
+                                    Color(0xFFF59E0B),
+                                    Color(0xFFEC4899),
+                                ),
+                                center = center,
+                            ),
+                            radius = radius,
+                            center = center,
+                            style = Stroke(width = strokePx * 1.25f),
+                        )
+                        listOf(45.0, 135.0, 225.0, 315.0).forEach { deg ->
+                            val rad = deg * PI / 180.0
+                            val sx = center.x + cos(rad).toFloat() * radius
+                            val sy = center.y + sin(rad).toFloat() * radius
+                            drawCircle(
+                                color = Color.White,
+                                radius = strokePx * 0.48f,
+                                center = Offset(sx, sy),
+                            )
+                        }
+                    }
+                }
+
+                BorderIds.ASTRAL_RIPPLE -> {
+                    val rippleAlpha = 0.22f + 0.18f * sin(rotationDeg * PI / 180.0).toFloat()
+                    drawCircle(
+                        color = Color(0xFF60A5FA).copy(alpha = rippleAlpha),
+                        radius = radius + strokePx * 0.42f,
+                        center = center,
+                        style = Stroke(width = strokePx * 0.45f),
+                    )
+                    rotate(degrees = -rotationDeg, pivot = center) {
+                        drawCircle(
+                            brush = Brush.sweepGradient(
+                                colors = listOf(
+                                    Color(0xFF3366CC),
+                                    Color(0xFF67E8F9),
+                                    Color(0xFFE0F2FE),
+                                    Color(0xFF60A5FA),
+                                    Color(0xFF3366CC),
+                                ),
+                                center = center,
+                            ),
+                            radius = radius,
+                            center = center,
+                            style = Stroke(width = strokePx * 1.15f),
+                        )
+                    }
+                }
+
+                BorderIds.CRIMSON_ECLIPSE -> {
+                    drawCircle(
+                        color = Color(0x40DC2626),
+                        radius = radius + strokePx * 0.30f,
+                        center = center,
+                        style = Stroke(width = strokePx * 0.6f),
+                    )
+                    rotate(degrees = rotationDeg, pivot = center) {
+                        drawCircle(
+                            brush = Brush.sweepGradient(
+                                colors = listOf(
+                                    Color(0xFF18181B),
+                                    Color(0xFFDC2626),
+                                    Color(0xFFF97316),
+                                    Color(0xFFFDE047),
+                                    Color(0xFF991B1B),
+                                    Color(0xFF18181B),
+                                ),
+                                center = center,
+                            ),
+                            radius = radius,
+                            center = center,
+                            style = Stroke(width = strokePx * 1.25f),
+                        )
+                    }
+                }
             }
         }
 
-        // Inner Avatar Circle (Photo, Thumbnail, Group Icon, or Crisp Monogram)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -552,10 +761,12 @@ data class ProfileViewPayload(
     val gender: String = "",
     val colorIndex: Int = 0,
     val borderId: String = BorderIds.CLASSIC,
+    val earnedBadgeIds: Set<String> = emptySet(),
     val avatarPhotoPath: String? = null,
     val avatarThumbnailBase64: String? = null,
     val bannerPhotoPath: String? = null,
     val bannerThumbnailBase64: String? = null,
+    val animatedBannerStyle: String = "none",
     val isOnline: Boolean = false,
     val isGroup: Boolean = false,
     val isInternet: Boolean = false,
@@ -564,6 +775,7 @@ data class ProfileViewPayload(
     val roomCode: String? = null,
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProfileViewDialog(
     payload: ProfileViewPayload,
@@ -571,9 +783,14 @@ fun ProfileViewDialog(
     onCopyNumber: ((String) -> Unit)? = null,
     onPrimaryAction: (() -> Unit)? = null,
     primaryActionLabel: String? = null,
+    onVoiceCall: (() -> Unit)? = null,
+    onVideoCall: (() -> Unit)? = null,
+    onReportUser: (() -> Unit)? = null,
 ) {
     val clipboard = LocalClipboardManager.current
+    val uriHandler = LocalUriHandler.current
     val borderSpec = AvatarBordersCatalog.borderById(payload.borderId)
+    var photoViewerTarget by remember { mutableStateOf<String?>(null) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -588,14 +805,17 @@ fun ProfileViewDialog(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .navigationBarsPadding()
                     .verticalScroll(rememberScrollState()),
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(220.dp),
+                        .height(220.dp)
+                        .clickable { photoViewerTarget = "banner" },
                 ) {
-                    ProfileBannerImage(
+                    AnimatedProfileBanner(
+                        styleId = payload.animatedBannerStyle,
                         colorIndex = payload.colorIndex,
                         bannerPath = payload.bannerPhotoPath,
                         bannerThumbnailBase64 = payload.bannerThumbnailBase64,
@@ -605,9 +825,11 @@ fun ProfileViewDialog(
                         onClick = onDismiss,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
+                            .statusBarsPadding()
                             .padding(16.dp)
                             .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.5f)),
+                            .background(Color.Black.copy(alpha = 0.52f))
+                            .testTag("profile_view_close_button"),
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Close,
@@ -617,7 +839,6 @@ fun ProfileViewDialog(
                     }
                 }
 
-                // Overlapping Bordered Avatar
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -628,7 +849,9 @@ fun ProfileViewDialog(
                             .offset(y = (-56).dp)
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.background)
-                            .padding(4.dp),
+                            .padding(4.dp)
+                            .clickable { photoViewerTarget = "avatar" }
+                            .testTag("profile_view_avatar_tap"),
                     ) {
                         PeerAvatar(
                             displayName = payload.displayName,
@@ -641,6 +864,17 @@ fun ProfileViewDialog(
                             isGroup = payload.isGroup,
                         )
                     }
+                }
+
+                if (photoViewerTarget != null) {
+                    val isBanner = photoViewerTarget == "banner"
+                    PhotoViewerDialog(
+                        title = if (isBanner) "${payload.displayName} · Banner" else payload.displayName,
+                        photoPath = if (isBanner) payload.bannerPhotoPath else payload.avatarPhotoPath,
+                        thumbnailBase64 = if (isBanner) payload.bannerThumbnailBase64 else payload.avatarThumbnailBase64,
+                        fallbackColorIndex = payload.colorIndex,
+                        onDismiss = { photoViewerTarget = null },
+                    )
                 }
 
                 Column(
@@ -672,9 +906,9 @@ fun ProfileViewDialog(
                         }
                     }
 
-                    Row(
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
@@ -733,18 +967,84 @@ fun ProfileViewDialog(
                             }
                         }
 
-                        if (payload.gender.isNotBlank()) {
+                        if (payload.gender.isNotBlank() && !payload.gender.equals("Prefer not to say", ignoreCase = true)) {
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = MaterialTheme.colorScheme.secondaryContainer,
                             ) {
-                                Text(
-                                    text = payload.gender,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Person,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = payload.gender,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (onVoiceCall != null || onVideoCall != null) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            if (onVoiceCall != null) {
+                                Button(
+                                    onClick = onVoiceCall,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("profile_voice_call_button"),
+                                ) {
+                                    Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(appStr(R.string.voice_call_btn))
+                                }
+                            }
+                            if (onVideoCall != null) {
+                                OutlinedButton(
+                                    onClick = onVideoCall,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("profile_video_call_button"),
+                                ) {
+                                    Icon(Icons.Filled.Videocam, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(appStr(R.string.video_call_btn))
+                                }
+                            }
+                        }
+                    }
+
+                    if (payload.earnedBadgeIds.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = "Earned Badges",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold,
                                 )
+                                BadgeChipsRow(badgeIds = payload.earnedBadgeIds)
                             }
                         }
                     }
@@ -776,20 +1076,53 @@ fun ProfileViewDialog(
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable {
+                                    val raw = payload.socialLink.trim()
+                                    val url = if (raw.startsWith("http://") || raw.startsWith("https://")) {
+                                        raw
+                                    } else {
+                                        "https://$raw"
+                                    }
+                                    runCatching { uriHandler.openUri(url) }.onFailure {
+                                        clipboard.setText(AnnotatedString(raw))
+                                    }
+                                },
                         ) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                Text(
-                                    text = "Social Media Link",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Bold,
+                            Row(
+                                modifier = Modifier.padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Link,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp),
                                 )
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = payload.socialLink,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.primary,
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Social Media Link",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = payload.socialLink,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Filled.OpenInNew,
+                                    contentDescription = "Open link",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
                                 )
                             }
                         }
@@ -861,11 +1194,26 @@ fun ProfileViewDialog(
                         }
                     }
 
+                    if (onReportUser != null) {
+                        OutlinedButton(
+                            onClick = onReportUser,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("profile_report_user_button"),
+                        ) {
+                            Icon(Icons.Filled.Report, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(appStr(R.string.action_report))
+                        }
+                    }
+
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 16.dp),
+                            .padding(vertical = 8.dp),
                     ) {
                         if (onPrimaryAction != null && !primaryActionLabel.isNullOrBlank()) {
                             OutlinedButton(
@@ -907,97 +1255,129 @@ fun VerificationPairingDialog(
     onAccept: () -> Unit,
     onReject: () -> Unit,
 ) {
-    AlertDialog(
+    Dialog(
         onDismissRequest = onReject,
-        icon = {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.size(48.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Filled.Security,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
-        },
-        title = {
-            Text(
-                text = if (pending.isIncoming) {
-                    appStr(R.string.pairing_incoming_title)
-                } else {
-                    appStr(R.string.pairing_confirm_title)
-                },
-                style = MaterialTheme.typography.headlineSmall,
-                textAlign = TextAlign.Center,
-            )
-        },
-        text = {
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("verification_pairing_dialog"),
+            color = MaterialTheme.colorScheme.background,
+        ) {
             Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    text = appStr(R.string.pairing_wants_connect, pending.endpointName),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
+                Row(
                     modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(vertical = 14.dp, horizontal = 16.dp),
-                    ) {
-                        Text(
-                            text = appStr(R.string.pairing_code_label),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = pending.authDigits,
-                            style = MaterialTheme.typography.displaySmall.copy(
-                                fontFamily = MaterialTheme.typography.labelSmall.fontFamily,
-                                letterSpacing = 4.sp,
-                            ),
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold,
-                        )
+                    IconButton(onClick = onReject) {
+                        Icon(Icons.Filled.Close, contentDescription = appStr(R.string.action_decline))
                     }
                 }
-                Text(
-                    text = appStr(R.string.pairing_verify_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(72.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.Security,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(36.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (pending.isIncoming) {
+                            appStr(R.string.pairing_incoming_title)
+                        } else {
+                            appStr(R.string.pairing_confirm_title)
+                        },
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        text = appStr(R.string.pairing_wants_connect, pending.endpointName),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(vertical = 22.dp, horizontal = 16.dp),
+                        ) {
+                            Text(
+                                text = appStr(R.string.pairing_code_label),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = pending.authDigits,
+                                style = MaterialTheme.typography.displayMedium.copy(
+                                    fontFamily = MaterialTheme.typography.labelSmall.fontFamily,
+                                    letterSpacing = 6.sp,
+                                ),
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                    Text(
+                        text = appStr(R.string.pairing_verify_hint),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    OutlinedButton(
+                        onClick = onReject,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(52.dp)
+                            .testTag("decline_pairing_button"),
+                    ) {
+                        Text(appStr(R.string.action_decline))
+                    }
+                    Button(
+                        onClick = onAccept,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(52.dp)
+                            .testTag("accept_pairing_button"),
+                    ) {
+                        Text(appStr(R.string.action_accept))
+                    }
+                }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = onAccept,
-                modifier = Modifier.testTag("accept_pairing_button"),
-            ) {
-                Text(appStr(R.string.action_accept))
-            }
-        },
-        dismissButton = {
-            OutlinedButton(
-                onClick = onReject,
-                modifier = Modifier.testTag("decline_pairing_button"),
-            ) {
-                Text(appStr(R.string.action_decline))
-            }
-        },
-    )
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -1017,74 +1397,115 @@ fun CreateGroupRoomDialog(
     )
     val defaultRoomName = appStr(R.string.room_local_default)
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        icon = {
-            Icon(
-                imageVector = Icons.Filled.Groups,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-            )
-        },
-        title = { Text(appStr(R.string.room_create_local_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = appStr(R.string.room_create_local_desc),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedTextField(
-                    value = roomName,
-                    onValueChange = { roomName = it.take(32) },
-                    label = { Text(appStr(R.string.room_name_label)) },
-                    placeholder = { Text(appStr(R.string.room_name_placeholder)) },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("room_name_input"),
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Filled.Timer,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Groups,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = appStr(R.string.room_create_local_title),
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Filled.Close, contentDescription = appStr(R.string.action_cancel))
+                        }
+                    }
+
                     Text(
-                        text = appStr(R.string.action_ephemeral_timer),
-                        style = MaterialTheme.typography.labelLarge,
+                        text = appStr(R.string.room_create_local_desc),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    presets.forEach { (ttl, label) ->
-                        FilterChip(
-                            selected = selectedTtl == ttl,
-                            onClick = { selectedTtl = ttl },
-                            label = { Text(label) },
+                    OutlinedTextField(
+                        value = roomName,
+                        onValueChange = { roomName = it.take(32) },
+                        label = { Text(appStr(R.string.room_name_label)) },
+                        placeholder = { Text(appStr(R.string.room_name_placeholder)) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("room_name_input"),
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Filled.Timer,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
                         )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = appStr(R.string.action_ephemeral_timer),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        presets.forEach { (ttl, label) ->
+                            FilterChip(
+                                selected = selectedTtl == ttl,
+                                onClick = { selectedTtl = ttl },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(52.dp),
+                    ) {
+                        Text(appStr(R.string.action_cancel))
+                    }
+                    Button(
+                        onClick = { onCreate(roomName.ifBlank { defaultRoomName }, selectedTtl) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(52.dp)
+                            .testTag("confirm_create_room_button"),
+                    ) {
+                        Text(appStr(R.string.room_create_btn))
                     }
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onCreate(roomName.ifBlank { defaultRoomName }, selectedTtl) },
-                modifier = Modifier.testTag("confirm_create_room_button"),
-            ) {
-                Text(appStr(R.string.room_create_btn))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(appStr(R.string.action_cancel))
-            }
-        },
-    )
+        }
+    }
 }
 
 @Composable
@@ -1126,121 +1547,145 @@ fun SafetyFingerprintDialog(
     transportLabel: String,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        icon = {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.size(48.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Filled.Security,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
-        },
-        title = {
-            Text(
-                text = if (isRoom) appStr(R.string.safety_room_title) else appStr(R.string.safety_dm_title),
-                style = MaterialTheme.typography.headlineSmall,
-                textAlign = TextAlign.Center,
-            )
-        },
-        text = {
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background,
+        ) {
             Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    text = if (isRoom) {
-                        appStr(R.string.safety_room_desc, peerTitle, transportLabel)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Filled.Close, contentDescription = appStr(R.string.action_done))
+                    }
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(72.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.Security,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(36.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (isRoom) appStr(R.string.safety_room_title) else appStr(R.string.safety_dm_title),
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        text = if (isRoom) {
+                            appStr(R.string.safety_room_desc, peerTitle, transportLabel)
+                        } else {
+                            appStr(R.string.safety_dm_desc, transportLabel, peerTitle)
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    if (isRoom && !roomCode.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(20.dp),
+                            ) {
+                                Text(
+                                    text = appStr(R.string.safety_room_code_label),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = roomCode,
+                                    style = MaterialTheme.typography.headlineLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    } else if (!fingerprint.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(20.dp),
+                            ) {
+                                Text(
+                                    text = appStr(R.string.safety_fingerprint_label),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    text = fingerprint,
+                                    style = MaterialTheme.typography.headlineSmall.copy(
+                                        fontFamily = MaterialTheme.typography.labelSmall.fontFamily,
+                                        letterSpacing = 2.sp,
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
+                        Text(
+                            text = appStr(R.string.safety_compare_hint, peerTitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
                     } else {
-                        appStr(R.string.safety_dm_desc, transportLabel, peerTitle)
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-                if (isRoom && !roomCode.isNullOrBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(14.dp),
-                        ) {
-                            Text(
-                                text = appStr(R.string.safety_room_code_label),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = roomCode,
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
+                        Text(
+                            text = appStr(R.string.safety_pending_hint),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
                     }
-                } else if (!fingerprint.isNullOrBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(14.dp),
-                        ) {
-                            Text(
-                                text = appStr(R.string.safety_fingerprint_label),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = fingerprint,
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontFamily = MaterialTheme.typography.labelSmall.fontFamily,
-                                    letterSpacing = 1.5.sp,
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.Bold,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-                    }
-                    Text(
-                        text = appStr(R.string.safety_compare_hint, peerTitle),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
-                } else {
-                    Text(
-                        text = appStr(R.string.safety_pending_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
+                }
+
+                Button(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("safety_fingerprint_done_button"),
+                ) {
+                    Text(appStr(R.string.action_done))
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = onDismiss,
-                modifier = Modifier.testTag("safety_fingerprint_done_button"),
-            ) {
-                Text(appStr(R.string.action_done))
-            }
-        },
-    )
+        }
+    }
 }

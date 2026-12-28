@@ -27,8 +27,13 @@
         "avatarEmoji": { "type": "string", "description": "Legacy optional badge" },
         "avatarColorIndex": { "type": "integer", "description": "Swatch color index 0-7" },
         "avatarBorderId": { "type": "string", "description": "Unlocked avatar border identifier" },
+        "animatedBannerStyle": { "type": "string", "description": "Animated profile background style ID" },
         "avatarThumbnailBase64": { "type": "string", "description": "Optional compact Base64 avatar thumbnail" },
         "bannerThumbnailBase64": { "type": "string", "description": "Optional compact Base64 16:9 profile banner thumbnail" },
+        "bio": { "type": "string", "description": "Optional user bio" },
+        "socialLink": { "type": "string", "description": "Optional social media URL or handle" },
+        "gender": { "type": "string", "description": "Optional user gender label" },
+        "earnedBadgeIds": { "type": "array", "description": "Unlocked badge identifiers" },
         "emailVerified": { "type": "boolean", "description": "Whether Firebase Auth email is verified" },
         "publicKeyBase64": { "type": "string", "description": "Base64 X.509 ECDH P-256 public key" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
@@ -64,8 +69,13 @@
         "avatarEmoji": { "type": "string", "description": "Legacy optional badge" },
         "avatarColorIndex": { "type": "integer", "description": "Swatch color index 0-7" },
         "avatarBorderId": { "type": "string", "description": "Unlocked avatar border identifier" },
+        "animatedBannerStyle": { "type": "string", "description": "Animated profile background style ID" },
         "avatarThumbnailBase64": { "type": "string", "description": "Optional compact Base64 avatar thumbnail" },
         "bannerThumbnailBase64": { "type": "string", "description": "Optional compact Base64 16:9 banner thumbnail" },
+        "bio": { "type": "string", "description": "Optional user bio" },
+        "socialLink": { "type": "string", "description": "Optional social media URL" },
+        "gender": { "type": "string", "description": "Optional user gender" },
+        "earnedBadgeIds": { "type": "array", "description": "Unlocked badge identifiers" },
         "emailVerified": { "type": "boolean", "description": "Whether Firebase Auth email is verified" },
         "publicKeyBase64": { "type": "string", "description": "Base64 X.509 ECDH P-256 public key" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
@@ -94,6 +104,11 @@
         "title": { "type": "string", "description": "Room title or generic direct label" },
         "roomCode": { "type": "string", "description": "Optional group room code" },
         "creatorUid": { "type": "string", "description": "Creator UID" },
+        "groupDescription": { "type": "string", "description": "Editable group description" },
+        "groupAvatarThumbnailBase64": { "type": "string", "description": "Optional compact Base64 group profile photo thumbnail" },
+        "groupBannerThumbnailBase64": { "type": "string", "description": "Optional compact Base64 16:9 group banner thumbnail" },
+        "memberRoles": { "type": "object", "description": "Map of UID to role (OWNER/ADMIN/VIP/MEMBER)" },
+        "blockedUids": { "type": "array", "description": "Blocked UIDs in the group" },
         "memberUids": { "type": "array", "description": "List of participant UIDs (max 25)" },
         "memberNicknames": { "type": "object", "description": "Map of UID to nickname" },
         "memberEmojis": { "type": "object", "description": "Map of UID to legacy emoji" },
@@ -129,6 +144,110 @@
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" }
       },
       "required": ["memberUids", "senderUid", "senderName", "senderAvatarColorIndex", "type", "ciphertextBase64", "ivBase64", "ttlSeconds", "createdAt"]
+    },
+    "Story": {
+      "title": "Story",
+      "description": "24-hour expiring text gradient or photo story.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "authorUid": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorAvatarColorIndex": { "type": "integer" },
+        "authorBorderId": { "type": "string" },
+        "authorBadges": { "type": "array" },
+        "text": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["TEXT_GRADIENT", "PHOTO"] },
+        "gradientIndex": { "type": "integer" },
+        "fontStyle": { "type": "string", "enum": ["clean", "bold", "mono", "serif"] },
+        "textAlign": { "type": "string", "enum": ["left", "center", "right"] },
+        "mediaBase64": { "type": "string" },
+        "viewersList": { "type": "array" },
+        "reactions": { "type": "object" },
+        "viewerTimestamps": { "type": "object" },
+        "createdAtLong": { "type": "integer" },
+        "expiresAtLong": { "type": "integer" }
+      },
+      "required": ["id", "authorUid", "authorName", "authorAvatarColorIndex", "text", "mediaType", "gradientIndex", "createdAtLong", "expiresAtLong"]
+    },
+    "CallSession": {
+      "title": "CallSession",
+      "description": "Voice and video call signaling session between two participants.",
+      "type": "object",
+      "properties": {
+        "callId": { "type": "string" },
+        "callerUid": { "type": "string" },
+        "calleeUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "callerName": { "type": "string" },
+        "callerBorderId": { "type": "string" },
+        "callerAvatarColorIndex": { "type": "integer" },
+        "callType": { "type": "string", "enum": ["VOICE", "VIDEO"] },
+        "status": { "type": "string", "enum": ["RINGING", "ACTIVE", "ENDED", "DECLINED"] },
+        "createdAtLong": { "type": "integer" },
+        "updatedAtLong": { "type": "integer" }
+      },
+      "required": ["callId", "callerUid", "calleeUid", "memberUids", "callerName", "callType", "status", "createdAtLong", "updatedAtLong"]
+    },
+    "CallSignal": {
+      "title": "CallSignal",
+      "description": "Live call audio/video frame or control packet scoped to call participants.",
+      "type": "object",
+      "properties": {
+        "memberUids": { "type": "array" },
+        "senderUid": { "type": "string" },
+        "signalType": { "type": "string", "enum": ["AUDIO", "VIDEO_FRAME", "ANSWER", "END"] },
+        "payloadBase64": { "type": "string" },
+        "timestampLong": { "type": "integer" }
+      },
+      "required": ["memberUids", "senderUid", "signalType", "payloadBase64", "timestampLong"]
+    },
+    "UserReport": {
+      "title": "UserReport",
+      "description": "User or message abuse report readable by VIP admins and the reporter.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "reporterUid": { "type": "string" },
+        "reporterName": { "type": "string" },
+        "targetUid": { "type": "string" },
+        "targetName": { "type": "string" },
+        "reason": { "type": "string" },
+        "messageSnippet": { "type": "string" },
+        "timestampLong": { "type": "integer" }
+      },
+      "required": ["id", "reporterUid", "reporterName", "targetUid", "targetName", "reason", "timestampLong"]
+    },
+    "NumberGrant": {
+      "title": "NumberGrant",
+      "description": "VIP Admin border or badge grant addressed to a 6-digit user number.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "targetUserNumber": { "type": "string" },
+        "grantType": { "type": "string", "enum": ["BORDER", "BADGE"] },
+        "grantValue": { "type": "string" },
+        "grantedByEmail": { "type": "string" },
+        "createdAtLong": { "type": "integer" }
+      },
+      "required": ["id", "targetUserNumber", "grantType", "grantValue", "grantedByEmail", "createdAtLong"]
+    },
+    "BannedUser": {
+      "title": "BannedUser",
+      "description": "VIP Admin banned user record blocking suspended accounts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "targetId": { "type": "string" },
+        "reason": { "type": "string" },
+        "adminNotes": { "type": "string" },
+        "bannedUserNumber": { "type": "string" },
+        "appealContact": { "type": "string" },
+        "bannedByEmail": { "type": "string" },
+        "bannedAtLong": { "type": "integer" },
+        "expiresAtLong": { "type": "integer", "description": "Epoch ms when suspension lifts; 0 means permanent" }
+      },
+      "required": ["id", "targetId", "reason", "bannedByEmail", "bannedAtLong"]
     }
   },
   "firestore": {
@@ -159,6 +278,30 @@
     "/conversations/{conversationId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/RelayMessage" },
       "description": "End-to-end encrypted message envelopes scoped by denormalized memberUids."
+    },
+    "/stories/{storyId}": {
+      "schema": { "$ref": "#/entities/Story" },
+      "description": "24-hour expiring text and photo stories."
+    },
+    "/calls/{callId}": {
+      "schema": { "$ref": "#/entities/CallSession" },
+      "description": "Voice and video call signaling session."
+    },
+    "/calls/{callId}/signals/{signalId}": {
+      "schema": { "$ref": "#/entities/CallSignal" },
+      "description": "Real-time audio and video frame signaling packets."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/UserReport" },
+      "description": "Moderation report logs (bounded list <= 50; VIP admins or reporter only)."
+    },
+    "/number_grants/{grantId}": {
+      "schema": { "$ref": "#/entities/NumberGrant" },
+      "description": "VIP Admin border and badge grants by 6-digit user number (readable by VIP admins or owning user number)."
+    },
+    "/banned_users/{banId}": {
+      "schema": { "$ref": "#/entities/BannedUser" },
+      "description": "VIP Admin ban records (list restricted to verified VIP admins <= 50; clients get only their own deterministic ban IDs)."
     }
   }
 }

@@ -8,8 +8,8 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [PeerEntity::class, ConversationEntity::class, MessageEntity::class],
-    version = 4,
+    entities = [PeerEntity::class, ConversationEntity::class, MessageEntity::class, StoryEntity::class],
+    version = 6,
     exportSchema = false,
 )
 abstract class NearChatDatabase : RoomDatabase() {
@@ -50,6 +50,46 @@ abstract class NearChatDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE peers ADD COLUMN bio TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE peers ADD COLUMN socialLink TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE peers ADD COLUMN gender TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE peers ADD COLUMN badgesCsv TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE conversations ADD COLUMN groupDescription TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE conversations ADD COLUMN memberRolesJson TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE conversations ADD COLUMN blockedPeerIdsJson TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS stories (" +
+                        "id TEXT NOT NULL PRIMARY KEY, " +
+                        "authorUid TEXT NOT NULL, " +
+                        "authorName TEXT NOT NULL, " +
+                        "authorAvatarColorIndex INTEGER NOT NULL DEFAULT 0, " +
+                        "authorBorderId TEXT NOT NULL DEFAULT 'classic', " +
+                        "authorBadgesCsv TEXT NOT NULL DEFAULT '', " +
+                        "text TEXT NOT NULL DEFAULT '', " +
+                        "mediaType TEXT NOT NULL DEFAULT 'TEXT_GRADIENT', " +
+                        "gradientIndex INTEGER NOT NULL DEFAULT 0, " +
+                        "mediaBase64 TEXT, " +
+                        "viewersCsv TEXT NOT NULL DEFAULT '', " +
+                        "createdAt INTEGER NOT NULL, " +
+                        "expiresAt INTEGER NOT NULL)"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_stories_expiresAt ON stories(expiresAt)")
+            }
+        }
+
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE peers ADD COLUMN animatedBannerStyle TEXT NOT NULL DEFAULT 'none'")
+                db.execSQL("ALTER TABLE conversations ADD COLUMN memberDirectoryJson TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE stories ADD COLUMN fontStyle TEXT NOT NULL DEFAULT 'clean'")
+                db.execSQL("ALTER TABLE stories ADD COLUMN textAlign TEXT NOT NULL DEFAULT 'center'")
+                db.execSQL("ALTER TABLE stories ADD COLUMN reactionsJson TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE stories ADD COLUMN viewerTimestampsJson TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): NearChatDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -57,7 +97,7 @@ abstract class NearChatDatabase : RoomDatabase() {
                     NearChatDatabase::class.java,
                     "nearchat.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { INSTANCE = it }
             }

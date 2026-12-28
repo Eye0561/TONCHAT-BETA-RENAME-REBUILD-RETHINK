@@ -99,6 +99,13 @@ interface NearChatDao {
     @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY createdAt DESC LIMIT 1")
     suspend fun getLatestMessage(conversationId: String): MessageEntity?
 
+    @Query(
+        "SELECT * FROM messages WHERE conversationId = :conversationId " +
+            "AND isFromMe = 1 AND status IN ('SENDING', 'FAILED') " +
+            "AND type IN ('TEXT', 'STICKER') ORDER BY createdAt ASC"
+    )
+    suspend fun getRetryableOutgoingMessages(conversationId: String): List<MessageEntity>
+
     @Query("DELETE FROM messages WHERE conversationId = :conversationId")
     suspend fun deleteMessagesForConversation(conversationId: String)
 
@@ -110,6 +117,59 @@ interface NearChatDao {
 
     @Query("SELECT * FROM peers WHERE peerUuid = :peerUuid")
     suspend fun getPeer(peerUuid: String): PeerEntity?
+
+    @Query(
+        "UPDATE conversations SET groupDescription = :description, " +
+            "memberRolesJson = :rolesJson, blockedPeerIdsJson = :blockedJson " +
+            "WHERE conversationId = :conversationId"
+    )
+    suspend fun updateGroupMetadata(
+        conversationId: String,
+        description: String,
+        rolesJson: String,
+        blockedJson: String,
+    )
+
+    @Query(
+        "UPDATE conversations SET avatarThumbnailBase64 = :avatarThumbnailBase64, " +
+            "bannerThumbnailBase64 = :bannerThumbnailBase64 " +
+            "WHERE conversationId = :conversationId"
+    )
+    suspend fun updateGroupAppearance(
+        conversationId: String,
+        avatarThumbnailBase64: String?,
+        bannerThumbnailBase64: String?,
+    )
+
+    @Query(
+        "UPDATE conversations SET memberDirectoryJson = :memberDirectoryJson " +
+            "WHERE conversationId = :conversationId"
+    )
+    suspend fun updateMemberDirectory(
+        conversationId: String,
+        memberDirectoryJson: String,
+    )
+
+    @Query("SELECT * FROM stories WHERE expiresAt > :now ORDER BY createdAt DESC")
+    fun observeActiveStories(now: Long): Flow<List<StoryEntity>>
+
+    @Query("SELECT * FROM stories WHERE id = :storyId LIMIT 1")
+    suspend fun getStoryById(storyId: String): StoryEntity?
+
+    @Query("DELETE FROM stories WHERE id = :storyId")
+    suspend fun deleteStoryById(storyId: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertStory(story: StoryEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertStories(stories: List<StoryEntity>)
+
+    @Query("DELETE FROM stories WHERE expiresAt <= :now")
+    suspend fun deleteExpiredStories(now: Long)
+
+    @Query("DELETE FROM stories")
+    suspend fun deleteAllStories()
 
     @Query("DELETE FROM messages")
     suspend fun deleteAllMessages()

@@ -2,82 +2,82 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Light Palette — Clean Modern Material 3 Messaging
-val CobaltPrimary = Color(0xFF1A6DFF)
+// Clean Neutral Light Palette — Calm Modern Minimalism with One Accent
+val CobaltPrimary = Color(0xFF3366CC)
 val OnCobaltPrimary = Color(0xFFFFFFFF)
-val CobaltContainer = Color(0xFFDCE8FF)
-val OnCobaltContainer = Color(0xFF001A43)
+val CobaltContainer = Color(0xFFEAF0FB)
+val OnCobaltContainer = Color(0xFF142B59)
 
-val SlateSecondary = Color(0xFF4B5E7A)
+val SlateSecondary = Color(0xFF525866)
 val OnSlateSecondary = Color(0xFFFFFFFF)
-val SlateContainer = Color(0xFFE6EEF8)
-val OnSlateContainer = Color(0xFF102035)
+val SlateContainer = Color(0xFFECEEF2)
+val OnSlateContainer = Color(0xFF1F242D)
 
-val MintTertiary = Color(0xFF0E9F6E)
+val MintTertiary = Color(0xFF10966B)
 val OnMintTertiary = Color(0xFFFFFFFF)
-val MintContainer = Color(0xFFD1FAE5)
-val OnMintContainer = Color(0xFF022C22)
+val MintContainer = Color(0xFFE3F5EE)
+val OnMintContainer = Color(0xFF0A3A2B)
 
-val LightBackground = Color(0xFFF7F9FC)
-val LightOnBackground = Color(0xFF111827)
+val LightBackground = Color(0xFFF6F7F9)
+val LightOnBackground = Color(0xFF14171D)
 val LightSurface = Color(0xFFFFFFFF)
-val LightOnSurface = Color(0xFF111827)
-val LightSurfaceVariant = Color(0xFFEAF0F8)
-val LightOnSurfaceVariant = Color(0xFF4B5563)
-val LightOutline = Color(0xFFD1DAE8)
-val LightOutlineVariant = Color(0xFFE5ECF5)
+val LightOnSurface = Color(0xFF14171D)
+val LightSurfaceVariant = Color(0xFFEEF0F4)
+val LightOnSurfaceVariant = Color(0xFF5B6270)
+val LightOutline = Color(0xFFD5D9E2)
+val LightOutlineVariant = Color(0xFFE6E9EF)
 
-val LightError = Color(0xFFDC2626)
+val LightError = Color(0xFFD93025)
 val LightOnError = Color(0xFFFFFFFF)
-val LightErrorContainer = Color(0xFFFEE2E2)
-val LightOnErrorContainer = Color(0xFF7F1D1D)
+val LightErrorContainer = Color(0xFFFCE8E6)
+val LightOnErrorContainer = Color(0xFF6E1410)
 
-// Dark Palette
-val CobaltPrimaryDark = Color(0xFF70A5FF)
-val OnCobaltPrimaryDark = Color(0xFF002B70)
-val CobaltContainerDark = Color(0xFF103F94)
-val OnCobaltContainerDark = Color(0xFFDCE8FF)
+// Clean Neutral Dark Palette
+val CobaltPrimaryDark = Color(0xFF7CA4F0)
+val OnCobaltPrimaryDark = Color(0xFF0D234A)
+val CobaltContainerDark = Color(0xFF1C2B47)
+val OnCobaltContainerDark = Color(0xFFD9E6FD)
 
-val SlateSecondaryDark = Color(0xFFB5C7E3)
-val OnSlateSecondaryDark = Color(0xFF1D2D44)
-val SlateContainerDark = Color(0xFF28364C)
-val OnSlateContainerDark = Color(0xFFE1EAF8)
+val SlateSecondaryDark = Color(0xFFAEB4C2)
+val OnSlateSecondaryDark = Color(0xFF20242D)
+val SlateContainerDark = Color(0xFF242933)
+val OnSlateContainerDark = Color(0xFFE1E5ED)
 
-val MintTertiaryDark = Color(0xFF34D399)
-val OnMintTertiaryDark = Color(0xFF003825)
-val MintContainerDark = Color(0xFF064E3B)
-val OnMintContainerDark = Color(0xFFD1FAE5)
+val MintTertiaryDark = Color(0xFF47C79B)
+val OnMintTertiaryDark = Color(0xFF063223)
+val MintContainerDark = Color(0xFF10372A)
+val OnMintContainerDark = Color(0xFFCFF3E6)
 
-val DarkBackground = Color(0xFF0F141C)
-val DarkOnBackground = Color(0xFFF3F6FB)
-val DarkSurface = Color(0xFF161D28)
-val DarkOnSurface = Color(0xFFF3F6FB)
-val DarkSurfaceVariant = Color(0xFF1F2837)
-val DarkOnSurfaceVariant = Color(0xFF9CA8BC)
-val DarkOutline = Color(0xFF334155)
-val DarkOutlineVariant = Color(0xFF243042)
+val DarkBackground = Color(0xFF0E1116)
+val DarkOnBackground = Color(0xFFF2F4F7)
+val DarkSurface = Color(0xFF151921)
+val DarkOnSurface = Color(0xFFF2F4F7)
+val DarkSurfaceVariant = Color(0xFF1D222D)
+val DarkOnSurfaceVariant = Color(0xFF98A0AF)
+val DarkOutline = Color(0xFF2D3340)
+val DarkOutlineVariant = Color(0xFF222732)
 
-val DarkError = Color(0xFFF87171)
-val DarkOnError = Color(0xFF450A0A)
-val DarkErrorContainer = Color(0xFF7F1D1D)
-val DarkOnErrorContainer = Color(0xFFFEE2E2)
+val DarkError = Color(0xFFF27066)
+val DarkOnError = Color(0xFF480D09)
+val DarkErrorContainer = Color(0xFF5E1B16)
+val DarkOnErrorContainer = Color(0xFFFDE0DD)
 
 // Semantic Status & Chat Tokens
-val SignalMintLight = Color(0xFF10B981)
-val SignalMintDark = Color(0xFF34D399)
-val EphemeralAmberLight = Color(0xFFD97706)
-val EphemeralAmberDark = Color(0xFFFBBF24)
-val EphemeralAmberContainerLight = Color(0xFFFEF3C7)
-val EphemeralAmberContainerDark = Color(0xFF452A04)
+val SignalMintLight = Color(0xFF16A34A)
+val SignalMintDark = Color(0xFF4ADE80)
+val EphemeralAmberLight = Color(0xFFC27803)
+val EphemeralAmberDark = Color(0xFFF5B841)
+val EphemeralAmberContainerLight = Color(0xFFFEF3D6)
+val EphemeralAmberContainerDark = Color(0xFF3A2A0A)
 
-// Curated Avatar Swatch Palette
+// Restrained Calm Avatar Swatch Palette
 val AvatarPalette = listOf(
-    Color(0xFF1A6DFF),
-    Color(0xFF0E9F6E),
-    Color(0xFF7C3AED),
-    Color(0xFFEA580C),
-    Color(0xFFDB2777),
-    Color(0xFF0891B2),
-    Color(0xFF4F46E5),
-    Color(0xFF059669),
+    Color(0xFF3366CC),
+    Color(0xFF10966B),
+    Color(0xFF6B5CE7),
+    Color(0xFFD96B27),
+    Color(0xFFC23B6F),
+    Color(0xFF13849B),
+    Color(0xFF495464),
+    Color(0xFF2D8659),
 )

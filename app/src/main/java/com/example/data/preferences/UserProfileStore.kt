@@ -15,6 +15,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
@@ -46,14 +47,21 @@ data class UserProfile(
     val bio: String = "",
     val socialLink: String = "",
     val gender: String = "Prefer not to say",
+    val appTheme: String = "cobalt",
     val avatarEmoji: String = "",
     val avatarColorIndex: Int = 0,
     val avatarBorderId: String = BorderIds.CLASSIC,
     val unlockedBorderIds: Set<String> = setOf(BorderIds.CLASSIC),
+    val earnedBadgeIds: Set<String> = setOf(BadgeIds.OG_PIONEER),
     val avatarPhotoPath: String? = null,
     val avatarThumbnailBase64: String? = null,
     val bannerPhotoPath: String? = null,
     val bannerThumbnailBase64: String? = null,
+    val animatedBannerStyle: String = AnimatedBannerIds.NONE,
+    val chatWallpaperPath: String? = null,
+    val chatWallpaperPreset: String = "none",
+    val chatWallpaperDim: Float = 0.35f,
+    val isVipAdmin: Boolean = false,
     val questProgress: QuestProgress = QuestProgress(),
     val dynamicColor: Boolean = false,
     val autoAcceptKnownPeers: Boolean = false,
@@ -78,10 +86,13 @@ class UserProfileStore(private val context: Context) {
         val AVATAR_COLOR_INDEX = intPreferencesKey("avatar_color_index")
         val AVATAR_BORDER_ID = stringPreferencesKey("avatar_border_id")
         val UNLOCKED_BORDERS = stringSetPreferencesKey("unlocked_borders")
+        val UNLOCKED_BADGES = stringSetPreferencesKey("unlocked_badges")
+        val USER_EMAIL_HINT = stringPreferencesKey("user_email_hint")
         val AVATAR_PHOTO_PATH = stringPreferencesKey("avatar_photo_path")
         val AVATAR_THUMB_B64 = stringPreferencesKey("avatar_thumb_b64")
         val BANNER_PHOTO_PATH = stringPreferencesKey("banner_photo_path")
         val BANNER_THUMB_B64 = stringPreferencesKey("banner_thumb_b64")
+        val ANIMATED_BANNER_STYLE = stringPreferencesKey("animated_banner_style")
         val QUEST_VOICE_SENT = intPreferencesKey("quest_voice_sent")
         val QUEST_STICKERS_CREATED = intPreferencesKey("quest_stickers_created")
         val QUEST_DOCS_SENT = intPreferencesKey("quest_docs_sent")
@@ -93,6 +104,10 @@ class UserProfileStore(private val context: Context) {
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val AUTO_ACCEPT_KNOWN = booleanPreferencesKey("auto_accept_known")
         val APP_LANGUAGE_TAG = stringPreferencesKey("app_language_tag")
+        val APP_THEME = stringPreferencesKey("app_theme")
+        val CHAT_WALLPAPER_PATH = stringPreferencesKey("chat_wallpaper_path")
+        val CHAT_WALLPAPER_PRESET = stringPreferencesKey("chat_wallpaper_preset")
+        val CHAT_WALLPAPER_DIM = floatPreferencesKey("chat_wallpaper_dim")
         val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
     }
@@ -107,16 +122,20 @@ class UserProfileStore(private val context: Context) {
             storiesShared = prefs[Keys.QUEST_STORIES] ?: 0,
             voiceCallsCompleted = prefs[Keys.QUEST_CALLS] ?: 0,
         )
+        val emailHint = prefs[Keys.USER_EMAIL_HINT]
+        val isVip = AvatarBordersCatalog.isDiamondVipEmail(emailHint)
         val storedUnlocked = prefs[Keys.UNLOCKED_BORDERS].orEmpty()
-        val computedUnlocked = buildSet {
-            add(BorderIds.CLASSIC)
-            addAll(storedUnlocked)
-            AvatarBordersCatalog.allQuests.forEach { quest ->
-                if (quest.progressSelector(progress) >= quest.targetCount) {
-                    add(quest.rewardBorderId)
-                }
-            }
-        }
+        val computedUnlocked = AvatarBordersCatalog.unlockedBordersFor(
+            progress = progress,
+            email = emailHint,
+            storedGrants = storedUnlocked,
+        )
+        val storedBadges = prefs[Keys.UNLOCKED_BADGES].orEmpty()
+        val computedBadges = AvatarBordersCatalog.earnedBadgesForProgress(
+            progress = progress,
+            email = emailHint,
+            storedGrants = storedBadges,
+        )
         val selectedBorder = BorderIds.sanitize(prefs[Keys.AVATAR_BORDER_ID])
         val effectiveBorder = if (selectedBorder in computedUnlocked) selectedBorder else BorderIds.CLASSIC
 
@@ -127,14 +146,21 @@ class UserProfileStore(private val context: Context) {
             bio = prefs[Keys.BIO].orEmpty(),
             socialLink = prefs[Keys.SOCIAL_LINK].orEmpty(),
             gender = prefs[Keys.GENDER] ?: "Prefer not to say",
+            appTheme = prefs[Keys.APP_THEME] ?: "cobalt",
             avatarEmoji = prefs[Keys.AVATAR_EMOJI].orEmpty(),
             avatarColorIndex = prefs[Keys.AVATAR_COLOR_INDEX] ?: 0,
             avatarBorderId = effectiveBorder,
             unlockedBorderIds = computedUnlocked,
+            earnedBadgeIds = computedBadges,
             avatarPhotoPath = prefs[Keys.AVATAR_PHOTO_PATH],
             avatarThumbnailBase64 = prefs[Keys.AVATAR_THUMB_B64],
             bannerPhotoPath = prefs[Keys.BANNER_PHOTO_PATH],
             bannerThumbnailBase64 = prefs[Keys.BANNER_THUMB_B64],
+            animatedBannerStyle = AnimatedBannerIds.sanitize(prefs[Keys.ANIMATED_BANNER_STYLE]),
+            chatWallpaperPath = prefs[Keys.CHAT_WALLPAPER_PATH],
+            chatWallpaperPreset = prefs[Keys.CHAT_WALLPAPER_PRESET] ?: "none",
+            chatWallpaperDim = (prefs[Keys.CHAT_WALLPAPER_DIM] ?: 0.35f).coerceIn(0.10f, 0.80f),
+            isVipAdmin = isVip,
             questProgress = progress,
             dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: false,
             autoAcceptKnownPeers = prefs[Keys.AUTO_ACCEPT_KNOWN] ?: false,
@@ -198,8 +224,9 @@ class UserProfileStore(private val context: Context) {
             prefs[Keys.NICKNAME] = nickname.trim().take(28)
             prefs[Keys.AVATAR_EMOJI] = ""
             prefs[Keys.AVATAR_COLOR_INDEX] = avatarColorIndex.coerceIn(0, 7)
-            val unlocked = (prefs[Keys.UNLOCKED_BORDERS].orEmpty() + BorderIds.CLASSIC)
-            if (cleanBorder in unlocked) {
+            val isVip = AvatarBordersCatalog.isDiamondVipEmail(prefs[Keys.USER_EMAIL_HINT])
+            val unlocked = prefs[Keys.UNLOCKED_BORDERS].orEmpty() + BorderIds.CLASSIC
+            if (isVip || cleanBorder in unlocked) {
                 prefs[Keys.AVATAR_BORDER_ID] = cleanBorder
             }
             if (completeOnboarding) {
@@ -212,8 +239,9 @@ class UserProfileStore(private val context: Context) {
         val clean = BorderIds.sanitize(borderId)
         var applied = false
         context.profileDataStore.edit { prefs ->
+            val isVip = AvatarBordersCatalog.isDiamondVipEmail(prefs[Keys.USER_EMAIL_HINT])
             val currentUnlocked = prefs[Keys.UNLOCKED_BORDERS].orEmpty() + BorderIds.CLASSIC
-            if (clean in currentUnlocked) {
+            if (isVip || clean in currentUnlocked) {
                 prefs[Keys.AVATAR_BORDER_ID] = clean
                 applied = true
             }
@@ -224,11 +252,97 @@ class UserProfileStore(private val context: Context) {
     suspend fun grantDiamondVipIfEligible(email: String?) {
         if (!AvatarBordersCatalog.isDiamondVipEmail(email)) return
         context.profileDataStore.edit { prefs ->
-            val unlocked = prefs[Keys.UNLOCKED_BORDERS].orEmpty() + BorderIds.CLASSIC + BorderIds.DIAMOND_PRISM
+            email?.let { prefs[Keys.USER_EMAIL_HINT] = it.trim().lowercase() }
+            val unlocked = prefs[Keys.UNLOCKED_BORDERS].orEmpty() + BorderIds.allIds
             prefs[Keys.UNLOCKED_BORDERS] = unlocked
+            val badges = prefs[Keys.UNLOCKED_BADGES].orEmpty() + BadgeIds.allIds
+            prefs[Keys.UNLOCKED_BADGES] = badges
             if (prefs[Keys.VIP_DIAMOND_APPLIED] != true) {
                 prefs[Keys.AVATAR_BORDER_ID] = BorderIds.DIAMOND_PRISM
                 prefs[Keys.VIP_DIAMOND_APPLIED] = true
+            }
+        }
+    }
+
+    suspend fun grantBorderLocally(borderId: String) {
+        val clean = BorderIds.sanitize(borderId)
+        context.profileDataStore.edit { prefs ->
+            val current = prefs[Keys.UNLOCKED_BORDERS].orEmpty() + BorderIds.CLASSIC + clean
+            prefs[Keys.UNLOCKED_BORDERS] = current
+        }
+    }
+
+    suspend fun grantBadgeLocally(badgeId: String) {
+        val clean = badgeId.trim()
+        if (clean !in BadgeIds.allIds) return
+        context.profileDataStore.edit { prefs ->
+            val current = prefs[Keys.UNLOCKED_BADGES].orEmpty() + clean
+            prefs[Keys.UNLOCKED_BADGES] = current
+        }
+    }
+
+    suspend fun restoreRemoteProfile(
+        remoteNickname: String?,
+        remoteAvatarThumb: String?,
+        remoteBannerThumb: String?,
+        remoteBio: String?,
+        remoteSocialLink: String?,
+        remoteGender: String?,
+        remoteBorderId: String?,
+        remoteColorIndex: Int?,
+        remoteUserNumber: String?,
+        remoteBadges: Set<String>?,
+        remoteAnimatedBannerStyle: String? = null,
+    ) = withContext(Dispatchers.IO) {
+        var localAvatarPath: String? = null
+        if (!remoteAvatarThumb.isNullOrBlank()) {
+            runCatching {
+                val bytes = Base64.decode(remoteAvatarThumb, Base64.DEFAULT)
+                val avatarDir = File(context.filesDir, "avatars").apply { mkdirs() }
+                val targetFile = File(avatarDir, "my_avatar_remote.jpg")
+                targetFile.writeBytes(bytes)
+                localAvatarPath = targetFile.absolutePath
+            }
+        }
+        var localBannerPath: String? = null
+        if (!remoteBannerThumb.isNullOrBlank()) {
+            runCatching {
+                val bytes = Base64.decode(remoteBannerThumb, Base64.DEFAULT)
+                val bannerDir = File(context.filesDir, "banners").apply { mkdirs() }
+                val targetFile = File(bannerDir, "my_banner_remote.jpg")
+                targetFile.writeBytes(bytes)
+                localBannerPath = targetFile.absolutePath
+            }
+        }
+
+        context.profileDataStore.edit { prefs ->
+            if (!remoteNickname.isNullOrBlank()) prefs[Keys.NICKNAME] = remoteNickname.trim().take(28)
+            if (!remoteAvatarThumb.isNullOrBlank()) {
+                prefs[Keys.AVATAR_THUMB_B64] = remoteAvatarThumb
+                localAvatarPath?.let { prefs[Keys.AVATAR_PHOTO_PATH] = it }
+            }
+            if (!remoteBannerThumb.isNullOrBlank()) {
+                prefs[Keys.BANNER_THUMB_B64] = remoteBannerThumb
+                localBannerPath?.let { prefs[Keys.BANNER_PHOTO_PATH] = it }
+            }
+            if (!remoteAnimatedBannerStyle.isNullOrBlank()) {
+                prefs[Keys.ANIMATED_BANNER_STYLE] = AnimatedBannerIds.sanitize(remoteAnimatedBannerStyle)
+            }
+            if (!remoteBio.isNullOrBlank()) prefs[Keys.BIO] = remoteBio.trim().take(160)
+            if (!remoteSocialLink.isNullOrBlank()) prefs[Keys.SOCIAL_LINK] = remoteSocialLink.trim().take(120)
+            if (!remoteGender.isNullOrBlank()) prefs[Keys.GENDER] = remoteGender.trim().take(32)
+            if (!remoteBorderId.isNullOrBlank()) {
+                val cleanBorder = BorderIds.sanitize(remoteBorderId)
+                prefs[Keys.AVATAR_BORDER_ID] = cleanBorder
+                prefs[Keys.UNLOCKED_BORDERS] = prefs[Keys.UNLOCKED_BORDERS].orEmpty() + BorderIds.CLASSIC + cleanBorder
+            }
+            if (remoteColorIndex != null) prefs[Keys.AVATAR_COLOR_INDEX] = remoteColorIndex.coerceIn(0, 7)
+            if (!remoteUserNumber.isNullOrBlank() && remoteUserNumber.matches(USER_NUMBER_REGEX)) {
+                prefs[Keys.USER_NUMBER] = remoteUserNumber
+            }
+            if (!remoteBadges.isNullOrEmpty()) {
+                val current = prefs[Keys.UNLOCKED_BADGES].orEmpty() + remoteBadges
+                prefs[Keys.UNLOCKED_BADGES] = current
             }
         }
     }
@@ -492,6 +606,90 @@ class UserProfileStore(private val context: Context) {
     suspend fun updateGender(gender: String) {
         context.profileDataStore.edit { prefs ->
             prefs[Keys.GENDER] = gender.trim().take(32)
+        }
+    }
+
+    suspend fun updateAppTheme(theme: String) {
+        context.profileDataStore.edit { prefs ->
+            prefs[Keys.APP_THEME] = theme.trim().lowercase()
+        }
+    }
+
+    suspend fun setChatWallpaperUri(uri: Uri) = withContext(Dispatchers.IO) {
+        val inputStream = context.contentResolver.openInputStream(uri) ?: return@withContext
+        val original = inputStream.use { BitmapFactory.decodeStream(it) } ?: return@withContext
+        val maxDim = 1280
+        val ratio = minOf(maxDim.toFloat() / original.width.coerceAtLeast(1), maxDim.toFloat() / original.height.coerceAtLeast(1), 1f)
+        val scaled = if (ratio < 1f) {
+            Bitmap.createScaledBitmap(
+                original,
+                (original.width * ratio).toInt().coerceAtLeast(1),
+                (original.height * ratio).toInt().coerceAtLeast(1),
+                true,
+            )
+        } else {
+            original
+        }
+        val wpDir = File(context.filesDir, "wallpapers").apply { mkdirs() }
+        val targetFile = File(wpDir, "chat_wp_${System.currentTimeMillis()}.jpg")
+        wpDir.listFiles()?.forEach { old -> if (old.name.startsWith("chat_wp_")) old.delete() }
+        targetFile.outputStream().use { out ->
+            scaled.compress(Bitmap.CompressFormat.JPEG, 88, out)
+        }
+        if (scaled !== original) scaled.recycle()
+
+        context.profileDataStore.edit { prefs ->
+            prefs[Keys.CHAT_WALLPAPER_PATH] = targetFile.absolutePath
+            prefs[Keys.CHAT_WALLPAPER_PRESET] = "photo"
+        }
+    }
+
+    suspend fun setChatWallpaperPreset(presetId: String) = withContext(Dispatchers.IO) {
+        val clean = presetId.trim().lowercase().ifBlank { "none" }
+        if (clean == "none") {
+            val wpDir = File(context.filesDir, "wallpapers")
+            wpDir.listFiles()?.forEach { old -> if (old.name.startsWith("chat_wp_")) old.delete() }
+        }
+        context.profileDataStore.edit { prefs ->
+            if (clean != "photo") {
+                prefs.remove(Keys.CHAT_WALLPAPER_PATH)
+            }
+            prefs[Keys.CHAT_WALLPAPER_PRESET] = clean
+        }
+    }
+
+    suspend fun setChatWallpaperDim(dim: Float) {
+        context.profileDataStore.edit { prefs ->
+            prefs[Keys.CHAT_WALLPAPER_DIM] = dim.coerceIn(0.10f, 0.80f)
+        }
+    }
+
+    suspend fun clearChatWallpaper() = withContext(Dispatchers.IO) {
+        val wpDir = File(context.filesDir, "wallpapers")
+        wpDir.listFiles()?.forEach { old -> if (old.name.startsWith("chat_wp_")) old.delete() }
+        context.profileDataStore.edit { prefs ->
+            prefs.remove(Keys.CHAT_WALLPAPER_PATH)
+            prefs[Keys.CHAT_WALLPAPER_PRESET] = "none"
+        }
+    }
+
+    suspend fun updateAnimatedBannerStyle(styleId: String) {
+        val clean = AnimatedBannerIds.sanitize(styleId)
+        context.profileDataStore.edit { prefs ->
+            prefs[Keys.ANIMATED_BANNER_STYLE] = clean
+        }
+    }
+
+    suspend fun clearAllLocalData() = withContext(Dispatchers.IO) {
+        val keepLanguage = context.profileDataStore.data.first()[Keys.APP_LANGUAGE_TAG].orEmpty()
+        listOf("avatars", "banners", "wallpapers", "custom_stickers").forEach { dirName ->
+            runCatching { File(context.filesDir, dirName).deleteRecursively() }
+        }
+        context.profileDataStore.edit { prefs ->
+            prefs.clear()
+            if (keepLanguage.isNotBlank()) {
+                prefs[Keys.APP_LANGUAGE_TAG] = keepLanguage
+            }
         }
     }
 

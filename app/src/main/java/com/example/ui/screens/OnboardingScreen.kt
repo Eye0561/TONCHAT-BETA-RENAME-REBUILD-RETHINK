@@ -30,8 +30,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AddAPhoto
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -59,7 +57,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
-import com.example.data.preferences.AvatarBordersCatalog
 import com.example.data.preferences.BorderIds
 import com.example.data.preferences.UserProfile
 import com.example.ui.components.AvatarColorPickerRow
@@ -68,10 +65,19 @@ import com.example.ui.components.ImageCropperDialog
 import com.example.ui.components.PeerAvatar
 import com.example.ui.i18n.appStr
 
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
+import com.google.firebase.auth.FirebaseUser
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OnboardingScreen(
     profile: UserProfile,
+    currentUser: FirebaseUser? = null,
+    onGoogleSignIn: () -> Unit = {},
     onSaveCroppedAvatar: (Bitmap) -> Unit,
     onClearPhoto: () -> Unit,
     onComplete: (nickname: String, borderId: String, colorIndex: Int) -> Unit,
@@ -165,7 +171,111 @@ fun OnboardingScreen(
                 textAlign = TextAlign.Center,
             )
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(18.dp))
+
+            // Startup Google Account Link & Skip
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (currentUser != null) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    }
+                ),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("onboarding_auth_card"),
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (currentUser != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Filled.CheckCircle,
+                                contentDescription = null,
+                                tint = Color(0xFF10B981),
+                                modifier = Modifier.size(24.dp),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = appStr(R.string.onboarding_signed_in_as, currentUser.email ?: "Google Account"),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = appStr(R.string.onboarding_profile_synced),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Filled.Cloud,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(24.dp),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = appStr(R.string.onboarding_google_signin),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = appStr(R.string.onboarding_google_signin_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        Button(
+                            onClick = onGoogleSignIn,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("onboarding_google_signin_button"),
+                        ) {
+                            Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(appStr(R.string.onboarding_google_signin), fontWeight = FontWeight.SemiBold)
+                        }
+
+                        // "I just use the near chat" skip button
+                        OutlinedButton(
+                            onClick = {
+                                onComplete(
+                                    nickname.trim().ifBlank { defaultNickname },
+                                    selectedBorder,
+                                    selectedColor,
+                                )
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("onboarding_skip_button"),
+                        ) {
+                            Icon(Icons.Filled.WifiTethering, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(appStr(R.string.onboarding_skip_near_chat), fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(18.dp))
 
             Card(
                 shape = RoundedCornerShape(24.dp),
@@ -221,96 +331,6 @@ fun OnboardingScreen(
                             .fillMaxWidth()
                             .testTag("onboarding_nickname_input"),
                     )
-
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Filled.AutoAwesome,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = appStr(R.string.onboarding_avatar_border_title),
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                        }
-                        Text(
-                            text = appStr(R.string.onboarding_avatar_border_hint),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            AvatarBordersCatalog.allBorders.forEach { spec ->
-                                val unlocked = spec.id in profile.unlockedBorderIds
-                                val isSelected = spec.id == selectedBorder
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(
-                                            if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-                                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                                        )
-                                        .then(
-                                            if (isSelected) {
-                                                Modifier.border(
-                                                    1.5.dp,
-                                                    MaterialTheme.colorScheme.primary,
-                                                    RoundedCornerShape(14.dp),
-                                                )
-                                            } else {
-                                                Modifier
-                                            }
-                                        )
-                                        .clickable(enabled = unlocked) { selectedBorder = spec.id }
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        PeerAvatar(
-                                            displayName = nickname.ifBlank { defaultNickname },
-                                            colorIndex = selectedColor,
-                                            size = 44.dp,
-                                            borderId = spec.id,
-                                        )
-                                        if (!unlocked) {
-                                            Surface(
-                                                shape = RoundedCornerShape(100.dp),
-                                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                                                modifier = Modifier.align(Alignment.BottomEnd),
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.Lock,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier
-                                                        .padding(2.dp)
-                                                        .size(12.dp),
-                                                )
-                                            }
-                                        }
-                                    }
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = appStr(spec.nameRes),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (unlocked) {
-                                            MaterialTheme.colorScheme.onSurface
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
 
                     Column(
                         modifier = Modifier.fillMaxWidth(),

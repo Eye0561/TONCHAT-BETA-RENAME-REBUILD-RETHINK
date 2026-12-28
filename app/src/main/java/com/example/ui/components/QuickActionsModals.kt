@@ -10,18 +10,22 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Login
@@ -38,21 +42,19 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -80,6 +82,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.data.local.EphemeralPreset
@@ -97,7 +101,6 @@ private fun generateEmailSecurityCode(): String {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QuickActionsBottomSheet(
     onDismiss: () -> Unit,
@@ -107,76 +110,116 @@ fun QuickActionsBottomSheet(
     onNewInternetRoomClick: () -> Unit,
     onJoinRoomCodeClick: () -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .fillMaxSize()
+                .testTag("quick_actions_fullscreen_dialog"),
+            color = MaterialTheme.colorScheme.background,
         ) {
-            Text(
-                text = appStr(R.string.sheet_quick_actions_title),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                text = appStr(R.string.sheet_quick_actions_subtitle),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(4.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = appStr(R.string.sheet_quick_actions_title),
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = appStr(R.string.sheet_quick_actions_subtitle),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Filled.Close, contentDescription = appStr(R.string.action_cancel))
+                        }
+                    }
 
-            QuickActionItem(
-                icon = Icons.Filled.PersonAdd,
-                title = appStr(R.string.action_add_person),
-                subtitle = appStr(R.string.action_add_person_desc),
-                tag = "quick_action_add_person",
-                onClick = {
-                    onDismiss()
-                    onAddPersonClick()
-                },
-            )
-            QuickActionItem(
-                icon = Icons.Filled.Radar,
-                title = appStr(R.string.action_find_nearby),
-                subtitle = appStr(R.string.action_find_nearby_desc),
-                tag = "quick_action_find_nearby",
-                onClick = {
-                    onDismiss()
-                    onFindNearbyClick()
-                },
-            )
-            QuickActionItem(
-                icon = Icons.Filled.Groups,
-                title = appStr(R.string.action_new_local_room),
-                subtitle = appStr(R.string.action_new_local_room_desc),
-                tag = "quick_action_new_local_room",
-                onClick = {
-                    onDismiss()
-                    onNewLocalRoomClick()
-                },
-            )
-            QuickActionItem(
-                icon = Icons.Filled.Cloud,
-                title = appStr(R.string.action_new_internet_room),
-                subtitle = appStr(R.string.action_new_internet_room_desc),
-                tag = "quick_action_new_internet_room",
-                onClick = {
-                    onDismiss()
-                    onNewInternetRoomClick()
-                },
-            )
-            QuickActionItem(
-                icon = Icons.Filled.Key,
-                title = appStr(R.string.action_join_room_code),
-                subtitle = appStr(R.string.action_join_room_code_desc),
-                tag = "quick_action_join_room_code",
-                onClick = {
-                    onDismiss()
-                    onJoinRoomCodeClick()
-                },
-            )
+                    Spacer(Modifier.height(6.dp))
+
+                    QuickActionItem(
+                        icon = Icons.Filled.PersonAdd,
+                        title = appStr(R.string.action_add_person),
+                        subtitle = appStr(R.string.action_add_person_desc),
+                        tag = "quick_action_add_person",
+                        onClick = {
+                            onDismiss()
+                            onAddPersonClick()
+                        },
+                    )
+                    QuickActionItem(
+                        icon = Icons.Filled.Radar,
+                        title = appStr(R.string.action_find_nearby),
+                        subtitle = appStr(R.string.action_find_nearby_desc),
+                        tag = "quick_action_find_nearby",
+                        onClick = {
+                            onDismiss()
+                            onFindNearbyClick()
+                        },
+                    )
+                    QuickActionItem(
+                        icon = Icons.Filled.Groups,
+                        title = appStr(R.string.action_new_local_room),
+                        subtitle = appStr(R.string.action_new_local_room_desc),
+                        tag = "quick_action_new_local_room",
+                        onClick = {
+                            onDismiss()
+                            onNewLocalRoomClick()
+                        },
+                    )
+                    QuickActionItem(
+                        icon = Icons.Filled.Cloud,
+                        title = appStr(R.string.action_new_internet_room),
+                        subtitle = appStr(R.string.action_new_internet_room_desc),
+                        tag = "quick_action_new_internet_room",
+                        onClick = {
+                            onDismiss()
+                            onNewInternetRoomClick()
+                        },
+                    )
+                    QuickActionItem(
+                        icon = Icons.Filled.Key,
+                        title = appStr(R.string.action_join_room_code),
+                        subtitle = appStr(R.string.action_join_room_code_desc),
+                        tag = "quick_action_join_room_code",
+                        onClick = {
+                            onDismiss()
+                            onJoinRoomCodeClick()
+                        },
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
+                ) {
+                    Text(appStr(R.string.action_cancel))
+                }
+            }
         }
     }
 }
@@ -190,31 +233,32 @@ private fun QuickActionItem(
     onClick: () -> Unit,
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
             .testTag(tag),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.size(42.dp),
+                modifier = Modifier.size(48.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(22.dp),
                     )
                 }
             }
@@ -222,7 +266,7 @@ private fun QuickActionItem(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
@@ -261,7 +305,6 @@ fun AddPersonDialog(
     var isSigningIn by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
 
-    // Email typing verification + in-app security challenge state
     var challengeCode by remember { mutableStateOf(generateEmailSecurityCode()) }
     var challengeInput by remember { mutableStateOf("") }
     var emailCheckError by remember { mutableStateOf<String?>(null) }
@@ -290,35 +333,67 @@ fun AddPersonDialog(
         }
     }
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        icon = {
-            Icon(
-                imageVector = Icons.Filled.PersonAdd,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-            )
-        },
-        title = { Text(appStr(R.string.add_person_title)) },
-        text = {
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("add_person_fullscreen_dialog"),
+            color = MaterialTheme.colorScheme.background,
+        ) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PersonAdd,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = appStr(R.string.add_person_title),
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("add_person_close_button"),
+                    ) {
+                        Icon(Icons.Filled.Close, contentDescription = appStr(R.string.action_done))
+                    }
+                }
+
                 Text(
                     text = appStr(R.string.add_person_subtitle),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
                 if (userNumber.isNotBlank()) {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
@@ -329,7 +404,7 @@ fun AddPersonDialog(
                                 )
                                 Text(
                                     text = "#$userNumber",
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.testTag("add_person_own_user_number"),
@@ -362,17 +437,17 @@ fun AddPersonDialog(
 
                 if (!isSignedIn) {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Text(
                                 text = appStr(R.string.add_person_signin_required),
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             if (authError != null) {
@@ -401,6 +476,7 @@ fun AddPersonDialog(
                                 enabled = !isSigningIn,
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .height(50.dp)
                                     .testTag("add_person_google_signin_button"),
                             ) {
                                 if (isSigningIn) {
@@ -423,6 +499,7 @@ fun AddPersonDialog(
                             }
                         }
                     }
+                    Spacer(Modifier.weight(1f))
                 } else {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -458,7 +535,9 @@ fun AddPersonDialog(
                         FilledTonalButton(
                             onClick = triggerSearch,
                             enabled = searchQuery.isNotBlank() && !isSearching,
-                            modifier = Modifier.testTag("add_person_find_button"),
+                            modifier = Modifier
+                                .height(54.dp)
+                                .testTag("add_person_find_button"),
                         ) {
                             if (isSearching) {
                                 CircularProgressIndicator(
@@ -471,17 +550,16 @@ fun AddPersonDialog(
                         }
                     }
 
-                    // Typing Email Security Check & Firebase Verification Helper
                     if (isTypingEmail) {
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("email_typing_verification_box"),
                         ) {
                             Column(
-                                modifier = Modifier.padding(12.dp),
+                                modifier = Modifier.padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -635,15 +713,16 @@ fun AddPersonDialog(
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 220.dp),
+                                .weight(1f),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             items(items = searchResults, key = { it.uid }) { peer ->
                                 Card(
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = RoundedCornerShape(16.dp),
                                     colors = CardDefaults.cardColors(
-                                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                        containerColor = MaterialTheme.colorScheme.surface,
                                     ),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable { inspectedPeer = peer }
@@ -652,17 +731,17 @@ fun AddPersonDialog(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         PeerAvatar(
                                             displayName = peer.nickname,
                                             colorIndex = peer.avatarColorIndex,
-                                            size = 42.dp,
+                                            size = 44.dp,
                                             borderId = peer.avatarBorderId,
                                             thumbnailBase64 = peer.avatarThumbnailBase64,
                                         )
-                                        Spacer(Modifier.width(10.dp))
+                                        Spacer(Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
@@ -676,6 +755,7 @@ fun AddPersonDialog(
                                                     overflow = TextOverflow.Ellipsis,
                                                     modifier = Modifier.weight(1f, fill = false),
                                                 )
+                                                CompactHeaderBadges(badgeIds = peer.earnedBadgeIds)
                                                 if (peer.emailVerified) {
                                                     Icon(
                                                         imageVector = Icons.Filled.VerifiedUser,
@@ -720,25 +800,34 @@ fun AddPersonDialog(
                                 }
                             }
                         }
-                    } else if (searchQuery.isNotBlank() && !isSearching && searchError == null) {
-                        Text(
-                            text = appStr(R.string.add_person_no_results),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                        ) {
+                            if (searchQuery.isNotBlank() && !isSearching && searchError == null) {
+                                Text(
+                                    text = appStr(R.string.add_person_no_results),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
                 }
+
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
+                ) {
+                    Text(appStr(R.string.action_done))
+                }
             }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.testTag("add_person_close_button"),
-            ) {
-                Text(appStr(R.string.action_done))
-            }
-        },
-    )
+        }
+    }
 
     val peerToView = inspectedPeer
     if (peerToView != null) {
@@ -746,8 +835,12 @@ fun AddPersonDialog(
             payload = ProfileViewPayload(
                 displayName = peerToView.nickname,
                 userNumber = peerToView.userNumber,
+                bio = peerToView.bio,
+                socialLink = peerToView.socialLink,
+                gender = peerToView.gender,
                 colorIndex = peerToView.avatarColorIndex,
                 borderId = peerToView.avatarBorderId,
+                earnedBadgeIds = peerToView.earnedBadgeIds.toSet(),
                 avatarThumbnailBase64 = peerToView.avatarThumbnailBase64,
                 bannerThumbnailBase64 = peerToView.bannerThumbnailBase64,
                 isInternet = true,
@@ -783,102 +876,157 @@ fun CreateInternetRoomDialog(
     )
     val defaultRoomTitle = appStr(R.string.room_inet_default)
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        icon = {
-            Icon(
-                imageVector = Icons.Filled.Groups,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-            )
-        },
-        title = { Text(appStr(R.string.room_create_inet_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = appStr(R.string.room_create_inet_desc),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedTextField(
-                    value = roomName,
-                    onValueChange = { roomName = it.take(36) },
-                    label = { Text(appStr(R.string.room_name_label)) },
-                    placeholder = { Text(appStr(R.string.room_inet_name_placeholder)) },
-                    singleLine = true,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("create_internet_room_fullscreen_dialog"),
+            color = MaterialTheme.colorScheme.background,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("internet_room_name_input"),
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Filled.Timer,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(appStr(R.string.action_ephemeral_timer), style = MaterialTheme.typography.labelLarge)
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
                 ) {
-                    presets.forEach { (ttl, label) ->
-                        FilterChip(
-                            selected = selectedTtl == ttl,
-                            onClick = { selectedTtl = ttl },
-                            label = { Text(label) },
-                        )
-                    }
-                }
-                if (suggestedPeers.isNotEmpty()) {
-                    Text(appStr(R.string.room_invite_suggested), style = MaterialTheme.typography.labelLarge)
-                    suggestedPeers.take(4).forEach { peer ->
-                        val checked = selectedPeers.any { it.uid == peer.uid }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    if (checked) selectedPeers.removeAll { it.uid == peer.uid }
-                                    else selectedPeers.add(peer)
-                                },
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Checkbox(
-                                checked = checked,
-                                onCheckedChange = { isChecked ->
-                                    if (isChecked) {
-                                        if (!checked) selectedPeers.add(peer)
-                                    } else {
-                                        selectedPeers.removeAll { it.uid == peer.uid }
-                                    }
-                                },
+                            Icon(
+                                imageVector = Icons.Filled.Groups,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
                             )
-                            Text(peer.nickname, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                text = appStr(R.string.room_create_inet_title),
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Filled.Close, contentDescription = appStr(R.string.action_cancel))
+                        }
+                    }
+
+                    Text(
+                        text = appStr(R.string.room_create_inet_desc),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    OutlinedTextField(
+                        value = roomName,
+                        onValueChange = { roomName = it.take(36) },
+                        label = { Text(appStr(R.string.room_name_label)) },
+                        placeholder = { Text(appStr(R.string.room_inet_name_placeholder)) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("internet_room_name_input"),
+                    )
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Filled.Timer,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(appStr(R.string.action_ephemeral_timer), style = MaterialTheme.typography.labelLarge)
+                    }
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        presets.forEach { (ttl, label) ->
+                            FilterChip(
+                                selected = selectedTtl == ttl,
+                                onClick = { selectedTtl = ttl },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+
+                    if (suggestedPeers.isNotEmpty()) {
+                        Text(appStr(R.string.room_invite_suggested), style = MaterialTheme.typography.labelLarge)
+                        suggestedPeers.take(6).forEach { peer ->
+                            val checked = selectedPeers.any { it.uid == peer.uid }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        if (checked) selectedPeers.removeAll { it.uid == peer.uid }
+                                        else selectedPeers.add(peer)
+                                    },
+                            ) {
+                                Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = { isChecked ->
+                                        if (isChecked) {
+                                            if (!checked) selectedPeers.add(peer)
+                                        } else {
+                                            selectedPeers.removeAll { it.uid == peer.uid }
+                                        }
+                                    },
+                                )
+                                Text(peer.nickname, style = MaterialTheme.typography.bodyMedium)
+                            }
                         }
                     }
                 }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(52.dp),
+                    ) {
+                        Text(appStr(R.string.action_cancel))
+                    }
+                    Button(
+                        onClick = {
+                            onCreate(
+                                roomName.ifBlank { defaultRoomTitle },
+                                selectedTtl,
+                                selectedPeers.toList(),
+                            )
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(52.dp)
+                            .testTag("confirm_create_internet_room_button"),
+                    ) {
+                        Text(appStr(R.string.room_create_btn))
+                    }
+                }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    onCreate(
-                        roomName.ifBlank { defaultRoomTitle },
-                        selectedTtl,
-                        selectedPeers.toList(),
-                    )
-                },
-                modifier = Modifier.testTag("confirm_create_internet_room_button"),
-            ) {
-                Text(appStr(R.string.room_create_btn))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(appStr(R.string.action_cancel)) }
-        },
-    )
+        }
+    }
 }
 
 @Composable
@@ -888,48 +1036,94 @@ fun JoinRoomByCodeDialog(
 ) {
     var code by remember { mutableStateOf("") }
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        icon = {
-            Icon(
-                imageVector = Icons.Filled.Key,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-            )
-        },
-        title = { Text(appStr(R.string.room_join_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = appStr(R.string.room_join_desc),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedTextField(
-                    value = code,
-                    onValueChange = { code = it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(12) },
-                    label = { Text(appStr(R.string.room_code_label)) },
-                    placeholder = { Text("A1B2C3") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("join_room_code_input"),
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onJoin(code) },
-                enabled = code.length >= 4,
-                modifier = Modifier.testTag("confirm_join_room_button"),
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("join_room_fullscreen_dialog"),
+            color = MaterialTheme.colorScheme.background,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(appStr(R.string.room_join_btn))
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Key,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = appStr(R.string.room_join_title),
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Filled.Close, contentDescription = appStr(R.string.action_cancel))
+                        }
+                    }
+
+                    Text(
+                        text = appStr(R.string.room_join_desc),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    OutlinedTextField(
+                        value = code,
+                        onValueChange = { code = it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(12) },
+                        label = { Text(appStr(R.string.room_code_label)) },
+                        placeholder = { Text("A1B2C3") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("join_room_code_input"),
+                    )
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(52.dp),
+                    ) {
+                        Text(appStr(R.string.action_cancel))
+                    }
+                    Button(
+                        onClick = { onJoin(code) },
+                        enabled = code.length >= 4,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(52.dp)
+                            .testTag("confirm_join_room_button"),
+                    ) {
+                        Text(appStr(R.string.room_join_btn))
+                    }
+                }
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(appStr(R.string.action_cancel)) }
-        },
-    )
+        }
+    }
 }
 
 @Composable
@@ -940,47 +1134,102 @@ fun LanguagePickerDialog(
 ) {
     val activeTag = SupportedLanguages.findByTag(currentLanguageTag.ifBlank { "en" }).tag
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        title = { Text(appStr(R.string.lang_dialog_title)) },
-        text = {
-            LazyColumn(
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("language_picker_fullscreen_dialog"),
+            color = MaterialTheme.colorScheme.background,
+        ) {
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 360.dp),
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                items(items = SupportedLanguages.all, key = { it.tag }) { lang ->
-                    ListItem(
-                        headlineContent = {
-                            Text(
-                                text = lang.nativeName,
-                                fontWeight = if (lang.tag == activeTag) FontWeight.Bold else FontWeight.Medium,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Translate,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = appStr(R.string.lang_dialog_title),
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Filled.Close, contentDescription = appStr(R.string.action_cancel))
+                    }
+                }
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(items = SupportedLanguages.all, key = { it.tag }) { lang ->
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (lang.tag == activeTag) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.surface
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { onSelect(lang.tag) }
+                                .testTag("dialog_language_option_${lang.tag}"),
+                        ) {
+                            ListItem(
+                                headlineContent = {
+                                    Text(
+                                        text = lang.nativeName,
+                                        fontWeight = if (lang.tag == activeTag) FontWeight.Bold else FontWeight.Medium,
+                                    )
+                                },
+                                supportingContent = {
+                                    Text("${lang.englishName} · ${lang.regionLabel}")
+                                },
+                                leadingContent = {
+                                    Text(text = lang.flagEmoji, fontSize = 22.sp)
+                                },
+                                trailingContent = {
+                                    RadioButton(
+                                        selected = lang.tag == activeTag,
+                                        onClick = { onSelect(lang.tag) },
+                                    )
+                                },
                             )
-                        },
-                        supportingContent = {
-                            Text("${lang.englishName} · ${lang.regionLabel}")
-                        },
-                        leadingContent = {
-                            Text(text = lang.flagEmoji, fontSize = 22.sp)
-                        },
-                        trailingContent = {
-                            RadioButton(
-                                selected = lang.tag == activeTag,
-                                onClick = { onSelect(lang.tag) },
-                            )
-                        },
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onSelect(lang.tag) }
-                            .testTag("dialog_language_option_${lang.tag}"),
-                    )
+                        }
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
+                ) {
+                    Text(appStr(R.string.action_cancel))
                 }
             }
-        },
-        confirmButton = {
-            OutlinedButton(onClick = onDismiss) {
-                Text(appStr(R.string.action_cancel))
-            }
-        },
-    )
+        }
+    }
 }

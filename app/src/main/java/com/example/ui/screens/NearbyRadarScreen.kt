@@ -77,6 +77,7 @@ import com.example.data.p2p.NearbyMeshCoordinator
 import com.example.ui.components.PeerAvatar
 import com.example.ui.components.ProfileViewDialog
 import com.example.ui.components.ProfileViewPayload
+import com.example.ui.components.ReportDialog
 import com.example.ui.i18n.appStr
 import com.example.ui.state.NearChatUiState
 import com.example.ui.theme.LocalNearChatColors
@@ -93,12 +94,15 @@ fun NearbyRadarScreen(
     onJoinRoom: (DiscoveredRoom) -> Unit,
     onCreateRoomClick: () -> Unit,
     onDismissStatus: () -> Unit,
+    onOpenProfile: () -> Unit = {},
+    onReportPeer: (targetUid: String, targetName: String, reason: String) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val extendedColors = LocalNearChatColors.current
     var inspectedSession by remember { mutableStateOf<ConnectedPeerSession?>(null) }
+    var reportingSession by remember { mutableStateOf<ConnectedPeerSession?>(null) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -136,7 +140,7 @@ fun NearbyRadarScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = appStr(R.string.radar_title),
                             style = MaterialTheme.typography.headlineMedium,
@@ -148,17 +152,34 @@ fun NearbyRadarScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    FilledTonalButton(
-                        onClick = onCreateRoomClick,
-                        modifier = Modifier.testTag("radar_create_room_button"),
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Add,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
+                        FilledTonalButton(
+                            onClick = onCreateRoomClick,
+                            modifier = Modifier.testTag("radar_create_room_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(appStr(R.string.radar_host_room))
+                        }
+                        PeerAvatar(
+                            displayName = uiState.profile.nickname.ifBlank { appStr(R.string.onboarding_default_name) },
+                            colorIndex = uiState.profile.avatarColorIndex,
+                            size = 42.dp,
+                            borderId = uiState.profile.avatarBorderId,
+                            photoPath = uiState.profile.avatarPhotoPath,
+                            isOnline = true,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable(onClick = onOpenProfile)
+                                .testTag("header_profile_button"),
                         )
-                        Spacer(Modifier.width(6.dp))
-                        Text(appStr(R.string.radar_host_room))
                     }
                 }
             }
@@ -329,12 +350,27 @@ fun NearbyRadarScreen(
 
     val sessionToView = inspectedSession
     if (sessionToView != null) {
+        val peerRecord = remember(uiState.peers, sessionToView.peerUuid) {
+            uiState.peers.firstOrNull { it.peerUuid == sessionToView.peerUuid }
+        }
+        val peerBadges = remember(peerRecord?.badgesCsv) {
+            peerRecord?.badgesCsv
+                ?.split(",")
+                ?.map { it.trim() }
+                ?.filter { it.isNotBlank() }
+                ?.toSet()
+                .orEmpty()
+        }
         ProfileViewDialog(
             payload = ProfileViewPayload(
                 displayName = sessionToView.nickname,
-                userNumber = sessionToView.userNumber.orEmpty(),
+                userNumber = sessionToView.userNumber ?: peerRecord?.userNumber.orEmpty(),
+                bio = peerRecord?.bio.orEmpty(),
+                socialLink = peerRecord?.socialLink.orEmpty(),
+                gender = peerRecord?.gender.orEmpty(),
                 colorIndex = sessionToView.avatarColorIndex,
                 borderId = sessionToView.avatarBorderId,
+                earnedBadgeIds = peerBadges,
                 avatarThumbnailBase64 = sessionToView.avatarBase64,
                 bannerThumbnailBase64 = sessionToView.bannerBase64,
                 isOnline = true,
@@ -350,6 +386,26 @@ fun NearbyRadarScreen(
                 null
             },
             primaryActionLabel = appStr(R.string.action_chat),
+            onReportUser = {
+                reportingSession = sessionToView
+                inspectedSession = null
+            },
+        )
+    }
+
+    val targetToReport = reportingSession
+    if (targetToReport != null) {
+        ReportDialog(
+            targetName = targetToReport.nickname,
+            onDismiss = { reportingSession = null },
+            onSubmitReport = { reason ->
+                onReportPeer(
+                    targetToReport.peerUuid ?: targetToReport.endpointId,
+                    targetToReport.nickname,
+                    reason,
+                )
+                reportingSession = null
+            },
         )
     }
 }

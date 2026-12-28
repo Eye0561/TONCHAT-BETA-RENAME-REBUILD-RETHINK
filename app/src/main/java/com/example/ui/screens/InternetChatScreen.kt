@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Login
@@ -84,6 +85,7 @@ fun InternetChatScreen(
     onCreateInternetRoomClick: () -> Unit,
     onJoinInternetRoomClick: () -> Unit,
     onOpenConversation: (String) -> Unit,
+    onOpenProfile: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -117,31 +119,62 @@ fun InternetChatScreen(
         },
     ) { innerPadding ->
         if (user == null) {
-            InternetAuthGateView(
-                isSigningIn = isSigningIn,
-                localKeyFingerprint = uiState.localKeyFingerprint,
-                onSignInClick = {
-                    isSigningIn = true
-                    onGoogleSignInClicked(
-                        context = context,
-                        credentialManager = credentialManager,
-                        onAuthSuccess = {
-                            isSigningIn = false
-                        },
-                        onAuthError = { msg ->
-                            isSigningIn = false
-                            scope.launch { snackbarHostState.showSnackbar(msg) }
-                        },
-                        onAuthCancelled = {
-                            isSigningIn = false
-                        },
-                        scope = scope,
-                    )
-                },
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),
-            )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = appStr(R.string.internet_title),
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    PeerAvatar(
+                        displayName = uiState.profile.nickname.ifBlank { appStr(R.string.onboarding_default_name) },
+                        colorIndex = uiState.profile.avatarColorIndex,
+                        size = 42.dp,
+                        borderId = uiState.profile.avatarBorderId,
+                        photoPath = uiState.profile.avatarPhotoPath,
+                        isOnline = true,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onOpenProfile)
+                            .testTag("header_profile_button"),
+                    )
+                }
+                InternetAuthGateView(
+                    isSigningIn = isSigningIn,
+                    localKeyFingerprint = uiState.localKeyFingerprint,
+                    onSignInClick = {
+                        isSigningIn = true
+                        onGoogleSignInClicked(
+                            context = context,
+                            credentialManager = credentialManager,
+                            onAuthSuccess = {
+                                isSigningIn = false
+                            },
+                            onAuthError = { msg ->
+                                isSigningIn = false
+                                scope.launch { snackbarHostState.showSnackbar(msg) }
+                            },
+                            onAuthCancelled = {
+                                isSigningIn = false
+                            },
+                            scope = scope,
+                        )
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                )
+            }
         } else {
             key(user.uid) {
                 val normalizedQuery = remember(uiState.searchQuery) {
@@ -188,27 +221,44 @@ fun InternetChatScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Surface(
-                            shape = RoundedCornerShape(100.dp),
-                            color = extendedColors.connectedSignal.copy(alpha = 0.14f),
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            Surface(
+                                shape = RoundedCornerShape(100.dp),
+                                color = extendedColors.connectedSignal.copy(alpha = 0.14f),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Lock,
-                                    contentDescription = appStr(R.string.e2ee_badge_label),
-                                    tint = extendedColors.connectedSignal,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    text = appStr(R.string.internet_e2ee_active),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Lock,
+                                        contentDescription = appStr(R.string.e2ee_badge_label),
+                                        tint = extendedColors.connectedSignal,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = appStr(R.string.internet_e2ee_active),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
                             }
+                            PeerAvatar(
+                                displayName = uiState.profile.nickname.ifBlank { appStr(R.string.onboarding_default_name) },
+                                colorIndex = uiState.profile.avatarColorIndex,
+                                size = 42.dp,
+                                borderId = uiState.profile.avatarBorderId,
+                                photoPath = uiState.profile.avatarPhotoPath,
+                                isOnline = true,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onOpenProfile)
+                                    .testTag("header_profile_button"),
+                            )
                         }
                     }
 

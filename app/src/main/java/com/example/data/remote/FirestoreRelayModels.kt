@@ -20,6 +20,11 @@ data class DirectoryUser(
     val avatarBorderId: String = "classic",
     val avatarThumbnailBase64: String? = null,
     val bannerThumbnailBase64: String? = null,
+    val animatedBannerStyle: String = "none",
+    val bio: String = "",
+    val socialLink: String = "",
+    val gender: String = "",
+    val earnedBadgeIds: List<String> = emptyList(),
     val emailVerified: Boolean = false,
     val publicKeyBase64: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -53,6 +58,11 @@ data class NumberLookupDoc(
     val avatarBorderId: String = "classic",
     val avatarThumbnailBase64: String? = null,
     val bannerThumbnailBase64: String? = null,
+    val animatedBannerStyle: String = "none",
+    val bio: String = "",
+    val socialLink: String = "",
+    val gender: String = "",
+    val earnedBadgeIds: List<String> = emptyList(),
     val emailVerified: Boolean = false,
     val publicKeyBase64: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null,
@@ -77,6 +87,11 @@ data class RelayConversationDoc(
     val title: String = "",
     val roomCode: String? = null,
     val creatorUid: String = "",
+    val groupDescription: String = "",
+    val groupAvatarThumbnailBase64: String? = null,
+    val groupBannerThumbnailBase64: String? = null,
+    val memberRoles: Map<String, String> = emptyMap(),
+    val blockedUids: List<String> = emptyList(),
     val memberUids: List<String> = emptyList(),
     val memberNicknames: Map<String, String> = emptyMap(),
     val memberEmojis: Map<String, String> = emptyMap(),
@@ -108,6 +123,86 @@ data class RelayMessageDoc(
     val readByUids: List<String> = emptyList(),
     val ttlSeconds: Int = 0,
     @ServerTimestamp val createdAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CallSessionDoc(
+    val callId: String = "",
+    val callerUid: String = "",
+    val calleeUid: String = "",
+    val memberUids: List<String> = emptyList(),
+    val callerName: String = "",
+    val callerBorderId: String = "classic",
+    val callerAvatarColorIndex: Int = 0,
+    val callType: String = "VOICE",
+    val status: String = "RINGING",
+    val createdAtLong: Long = 0L,
+    val updatedAtLong: Long = 0L,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CallSignalDoc(
+    @DocumentId val id: String = "",
+    val memberUids: List<String> = emptyList(),
+    val senderUid: String = "",
+    val signalType: String = "",
+    val payloadBase64: String = "",
+    val timestampLong: Long = 0L,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class UserReportDoc(
+    val id: String = "",
+    val reporterUid: String = "",
+    val reporterName: String = "",
+    val targetUid: String = "",
+    val targetName: String = "",
+    val reason: String = "",
+    val messageSnippet: String? = null,
+    val timestampLong: Long = 0L,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class NumberGrantDoc(
+    val id: String = "",
+    val targetUserNumber: String = "",
+    val grantType: String = "BORDER",
+    val grantValue: String = "",
+    val grantedByEmail: String = "",
+    val createdAtLong: Long = 0L,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class BannedUserDoc(
+    val id: String = "",
+    val targetId: String = "",
+    val reason: String = "",
+    val adminNotes: String = "",
+    val bannedUserNumber: String = "",
+    val appealContact: String = "eyediamond89@gmail.com",
+    val bannedByEmail: String = "",
+    val bannedAtLong: Long = 0L,
+    val expiresAtLong: Long = 0L, // 0L = permanent
+) {
+    fun isActive(nowMs: Long = System.currentTimeMillis()): Boolean {
+        return expiresAtLong == 0L || expiresAtLong > nowMs
+    }
+}
+
+@Serializable
+data class GroupMemberSnapshot(
+    val id: String,
+    val name: String,
+    val userNumber: String = "",
+    val colorIndex: Int = 0,
+    val borderId: String = "classic",
+    val avatarThumbnailBase64: String? = null,
+    val badges: List<String> = emptyList(),
 )
 
 @Serializable

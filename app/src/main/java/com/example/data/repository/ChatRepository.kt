@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Base64
 import com.example.data.crypto.E2eeCryptoManager
 import com.example.data.local.ConversationEntity
 import com.example.data.local.ConversationType
@@ -14,6 +15,7 @@ import com.example.data.local.MessageStatus
 import com.example.data.local.MessageType
 import com.example.data.local.NearChatDao
 import com.example.data.local.PeerEntity
+import com.example.data.local.StoryEntity
 import com.example.data.local.TransportMode
 import com.example.data.p2p.ConnectedPeerSession
 import com.example.data.p2p.DiscoveredRoom
@@ -22,21 +24,35 @@ import com.example.data.p2p.MeshEvent
 import com.example.data.p2p.NearbyMeshCoordinator
 import com.example.data.p2p.P2pPacket
 import com.example.data.p2p.PacketType
+import com.example.data.preferences.AnimatedBannerIds
+import com.example.data.preferences.AvatarBordersCatalog
 import com.example.data.preferences.BorderIds
 import com.example.data.preferences.CustomStickerItem
 import com.example.data.preferences.UserProfile
 import com.example.data.preferences.UserProfileStore
+import com.example.data.remote.BannedUserDoc
+import com.example.data.remote.CallSessionDoc
 import com.example.data.remote.DirectoryUser
 import com.example.data.remote.EncryptedMessageContent
+import com.example.data.remote.GroupMemberSnapshot
 import com.example.data.remote.InternetRelayRepository
 import com.example.data.remote.RelayConversationDoc
 import com.example.data.remote.RelayMessageDoc
+import com.example.data.remote.StoryFontStyle
+import com.example.data.remote.StoryItem
+import com.example.data.remote.StoryMediaType
+import com.example.data.remote.StoryTextAlign
+import com.example.data.remote.UserReportDoc
 import com.example.data.remote.authStateFlow
+import com.example.media.CallMediaEngine
 import com.example.media.VoiceAudioController
 import com.example.notifications.NearChatNotificationManager
 import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -60,6 +76,7 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.SecretKey
@@ -75,9 +92,31 @@ class ChatRepository(
 ) {
     private val relay: InternetRelayRepository by relayLazy
     val audioController: VoiceAudioController = VoiceAudioController(context)
+    val callMediaEngine: CallMediaEngine = CallMediaEngine(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val seenMessageIds = LinkedHashSet<String>()
     private val payloadToIncomingMedia = ConcurrentHashMap<Long, IncomingMediaMeta>()
+
+    enum class CallSessionStatus { IDLE, RINGING_OUTGOING, RINGING_INCOMING, CONNECTED, ENDED }
+
+    data class ActiveCallState(
+        val callId: String = "",
+        val conversationId: String = "",
+        val peerUuid: String = "",
+        val peerName: String = "",
+        val peerBorderId: String = BorderIds.CLASSIC,
+        val peerColorIndex: Int = 0,
+        val callType: String = "VOICE",
+        val status: CallSessionStatus = CallSessionStatus.IDLE,
+        val transportMode: String = TransportMode.NEARBY,
+        val isMuted: Boolean = false,
+        val isSpeakerOn: Boolean = false,
+        val isCameraEnabled: Boolean = true,
+        val useFrontCamera: Boolean = true,
+        val remoteVideoFrameBase64: String? = null,
+        val connectedAtMs: Long = 0L,
+    )
 
     private data class IncomingMediaMeta(
         val messageId: String,
@@ -98,9 +137,41 @@ class ChatRepository(
     private val _questUnlockedEvent = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val questUnlockedEvent: SharedFlow<String> = _questUnlockedEvent.asSharedFlow()
 
+    private val _activeCallState = MutableStateFlow<ActiveCallState?>(null)
+    val activeCallState: StateFlow<ActiveCallState?> = _activeCallState.asStateFlow()
+
+    private val _localReports = MutableStateFlow<List<UserReportDoc>>(emptyList())
+    private val _remoteReports = MutableStateFlow<List<UserReportDoc>>(emptyList())
+    val reportLogs: StateFlow<List<UserReportDoc>> = combine(_remoteReports, _localReports) { remote, local ->
+        (remote + local).distinctBy { it.id }.sortedByDescending { it.timestampLong }
+    }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    private val _bannedUsers = MutableStateFlow<List<BannedUserDoc>>(emptyList())
+    val bannedUsers: StateFlow<List<BannedUserDoc>> = _bannedUsers.asStateFlow()
+
+    private val _banReason = MutableStateFlow<String?>(null)
+    val banReason: StateFlow<String?> = _banReason.asStateFlow()
+
+    private val _activeBanDoc = MutableStateFlow<BannedUserDoc?>(null)
+    val activeBanDoc: StateFlow<BannedUserDoc?> = _activeBanDoc.asStateFlow()
+
     private val relayConversationsById = ConcurrentHashMap<String, RelayConversationDoc>()
     private val messageListenerJobs = ConcurrentHashMap<String, Job>()
+    private val oldestLoadedMessageTimestamp = ConcurrentHashMap<String, Timestamp>()
+    private val hasMoreOlderMessagesById = ConcurrentHashMap<String, Boolean>()
+    private val seenCallSignalIds = Collections.synchronizedSet(HashSet<String>())
     private var conversationsListenerJob: Job? = null
+    private var storiesListenerJob: Job? = null
+    private var incomingCallsJob: Job? = null
+    private var outgoingCallTimeoutJob: Job? = null
+    private var activeCallSessionJob: Job? = null
+    private var activeCallSignalsJob: Job? = null
+    private var reportsListenerJob: Job? = null
+    private var grantsListenerJob: Job? = null
+    private var bannedUsersListenerJob: Job? = null
+
+    @Volatile
+    private var lastVideoFrameSentAtMs: Long = 0L
 
     @Volatile
     private var isAppInForeground: Boolean = true
@@ -112,6 +183,41 @@ class ChatRepository(
         .stateIn(scope, SharingStarted.Eagerly, UserProfile())
 
     val conversations: Flow<List<ConversationEntity>> = dao.observeConversations()
+
+    val peers: Flow<List<PeerEntity>> = dao.observePeers()
+
+    val activeStories: Flow<List<StoryItem>> = dao.observeActiveStories(0L).map { list ->
+        val now = System.currentTimeMillis()
+        list.filter { it.expiresAt > now }.map { entity ->
+            val reactionsMap = if (entity.reactionsJson.isNotBlank()) {
+                runCatching { json.decodeFromString<Map<String, String>>(entity.reactionsJson) }
+                    .getOrDefault(emptyMap())
+            } else emptyMap()
+            val timestampsMap = if (entity.viewerTimestampsJson.isNotBlank()) {
+                runCatching { json.decodeFromString<Map<String, Long>>(entity.viewerTimestampsJson) }
+                    .getOrDefault(emptyMap())
+            } else emptyMap()
+            StoryItem(
+                id = entity.id,
+                authorUid = entity.authorUid,
+                authorName = entity.authorName,
+                authorAvatarColorIndex = entity.authorAvatarColorIndex,
+                authorBorderId = entity.authorBorderId,
+                authorBadges = entity.authorBadgesCsv.split(",").filter { it.isNotBlank() },
+                text = entity.text,
+                mediaType = entity.mediaType,
+                gradientIndex = entity.gradientIndex,
+                fontStyle = entity.fontStyle.ifBlank { StoryFontStyle.CLEAN },
+                textAlign = entity.textAlign.ifBlank { StoryTextAlign.CENTER },
+                mediaBase64 = entity.mediaBase64,
+                viewersList = entity.viewersCsv.split(",").filter { it.isNotBlank() },
+                reactions = reactionsMap,
+                viewerTimestamps = timestampsMap,
+                createdAtLong = entity.createdAt,
+                expiresAtLong = entity.expiresAt,
+            )
+        }
+    }
 
     val onlinePeerUuids: StateFlow<Set<String>> = mesh.connectedSessions
         .map { sessions -> sessions.values.mapNotNull { it.peerUuid }.toSet() }
@@ -164,6 +270,10 @@ class ChatRepository(
 
     fun clearRelayStatusMessage() {
         _relayStatusMessage.value = null
+    }
+
+    fun setRelayStatusMessage(message: String?) {
+        _relayStatusMessage.value = message
     }
 
     fun observeConversation(conversationId: String): Flow<ConversationEntity?> =
@@ -483,11 +593,12 @@ class ChatRepository(
         val ttl = conversation.ephemeralTtlSeconds
         val expiresAt = if (ttl > 0) now + ttl * 1000L else null
         val targets = resolveTargetEndpoints(conversation)
-        val status = if (targets.isNotEmpty()) MessageStatus.SENT else MessageStatus.FAILED
+        val status = if (targets.isNotEmpty()) MessageStatus.SENT else MessageStatus.SENDING
 
         val aesKey = resolveNearbyAesKey(conversation, profile.peerUuid)
         val myPub = crypto.getOrCreateIdentityPublicKeyBase64()
-        val encrypted = aesKey?.let { crypto.encryptText(it, trimmed, aad = "$conversationId|$msgId") }
+        val aad = nearbyAadFor(conversation, profile.peerUuid, msgId)
+        val encrypted = aesKey?.let { crypto.encryptText(it, trimmed, aad = aad) }
 
         val message = MessageEntity(
             messageId = msgId,
@@ -511,7 +622,8 @@ class ChatRepository(
         dao.updateConversationPreview(conversationId, trimmed, now, incrementUnread = false)
 
         if (targets.isNotEmpty()) {
-            val packet = P2pPacket(
+            val compactAvatar = recompressBase64ForP2p(profile.avatarThumbnailBase64, maxDim = 96, maxRawBytes = 4_000)
+            val basePacket = P2pPacket(
                 packetType = PacketType.CHAT_TEXT,
                 messageId = msgId,
                 senderPeerUuid = profile.peerUuid,
@@ -520,7 +632,9 @@ class ChatRepository(
                 senderAvatarEmoji = "",
                 senderAvatarColorIndex = profile.avatarColorIndex,
                 senderBorderId = BorderIds.sanitize(profile.avatarBorderId),
+                senderAvatarBase64 = compactAvatar,
                 senderPublicKeyBase64 = myPub,
+                senderBadges = profile.earnedBadgeIds.toList(),
                 conversationType = conversation.type,
                 roomCode = conversation.roomCode,
                 roomTitle = if (conversation.type == ConversationType.GROUP_ROOM) conversation.title else null,
@@ -530,8 +644,14 @@ class ChatRepository(
                 ttlSeconds = ttl,
                 createdAt = now,
             )
-            mesh.sendPacketBytes(targets, packet)
+            val sent = mesh.sendPacketBytes(targets, basePacket) ||
+                mesh.sendPacketBytes(targets, basePacket.copy(senderAvatarBase64 = null))
+            if (!sent) {
+                dao.updateTransferState(msgId, 0f, MessageStatus.SENDING)
+            }
             recordQuest(encryptedMessagesSent = 1)
+        } else {
+            _relayStatusMessage.value = "Queued · will send automatically when connected."
         }
     }
 
@@ -540,6 +660,10 @@ class ChatRepository(
         profile: UserProfile,
         trimmed: String,
     ) {
+        if (_banReason.value != null) {
+            _relayStatusMessage.value = "Account suspended: ${_banReason.value}"
+            return
+        }
         val myUid = relay.currentUserUid() ?: run {
             _relayStatusMessage.value = "Sign in with Google on the Internet tab to send messages."
             return
@@ -618,9 +742,11 @@ class ChatRepository(
         val messageType = if (isImage) MessageType.IMAGE else MessageType.FILE
         val preview = if (isImage) "📷 Photo" else "📎 ${copied.displayName}"
 
+        val fileAad = nearbyAadFor(conversation, profile.peerUuid, msgId, "|file")
+        val nameAad = nearbyAadFor(conversation, profile.peerUuid, msgId, "|name")
         val encryptedFile = if (aesKey != null) {
             val encTarget = File(context.cacheDir, "enc_tx_$msgId.bin")
-            if (crypto.encryptFile(aesKey, copied.file, encTarget, aad = "$conversationId|$msgId|file")) {
+            if (crypto.encryptFile(aesKey, copied.file, encTarget, aad = fileAad)) {
                 encTarget
             } else {
                 null
@@ -629,7 +755,7 @@ class ChatRepository(
             null
         }
         val encryptedTitle = aesKey?.let {
-            crypto.encryptText(it, copied.displayName, aad = "$conversationId|$msgId|name")
+            crypto.encryptText(it, copied.displayName, aad = nameAad)
         }
 
         val entity = MessageEntity(
@@ -891,12 +1017,14 @@ class ChatRepository(
         val targets = resolveTargetEndpoints(conversation)
         val aesKey = resolveNearbyAesKey(conversation, profile.peerUuid)
         val myPub = crypto.getOrCreateIdentityPublicKeyBase64()
+        val fileAad = nearbyAadFor(conversation, profile.peerUuid, msgId, "|file")
+        val nameAad = nearbyAadFor(conversation, profile.peerUuid, msgId, "|name")
         val encryptedFile = aesKey?.let {
             val encTarget = File(context.cacheDir, "enc_voice_$msgId.bin")
-            if (crypto.encryptFile(it, localFile, encTarget, aad = "$conversationId|$msgId|file")) encTarget else null
+            if (crypto.encryptFile(it, localFile, encTarget, aad = fileAad)) encTarget else null
         }
         val encryptedTitle = aesKey?.let {
-            crypto.encryptText(it, localFile.name, aad = "$conversationId|$msgId|name")
+            crypto.encryptText(it, localFile.name, aad = nameAad)
         }
 
         val entity = MessageEntity(
@@ -1025,7 +1153,9 @@ class ChatRepository(
         val targets = resolveTargetEndpoints(conversation)
         val aesKey = resolveNearbyAesKey(conversation, profile.peerUuid)
         val myPub = crypto.getOrCreateIdentityPublicKeyBase64()
-        val encrypted = aesKey?.let { crypto.encryptText(it, stickerId, aad = "$conversationId|$msgId") }
+        val encrypted = aesKey?.let {
+            crypto.encryptText(it, stickerId, aad = nearbyAadFor(conversation, profile.peerUuid, msgId))
+        }
 
         dao.upsertMessage(
             MessageEntity(
@@ -1038,7 +1168,7 @@ class ChatRepository(
                 isFromMe = true,
                 type = MessageType.STICKER,
                 body = stickerId,
-                status = if (targets.isNotEmpty()) MessageStatus.SENT else MessageStatus.FAILED,
+                status = if (targets.isNotEmpty()) MessageStatus.SENT else MessageStatus.SENDING,
                 encrypted = encrypted != null,
                 ttlSeconds = ttl,
                 expiresAt = expiresAt,
@@ -1049,6 +1179,7 @@ class ChatRepository(
         dao.updateConversationPreview(conversationId, preview, now, incrementUnread = false)
 
         if (targets.isNotEmpty()) {
+            val compactAvatar = recompressBase64ForP2p(profile.avatarThumbnailBase64, maxDim = 96, maxRawBytes = 4_000)
             val packet = P2pPacket(
                 packetType = PacketType.CHAT_TEXT,
                 messageId = msgId,
@@ -1057,7 +1188,9 @@ class ChatRepository(
                 senderNickname = profile.nickname.ifBlank { "NearChat User" },
                 senderAvatarColorIndex = profile.avatarColorIndex,
                 senderBorderId = BorderIds.sanitize(profile.avatarBorderId),
+                senderAvatarBase64 = compactAvatar,
                 senderPublicKeyBase64 = myPub,
+                senderBadges = profile.earnedBadgeIds.toList(),
                 conversationType = conversation.type,
                 roomCode = conversation.roomCode,
                 roomTitle = if (conversation.type == ConversationType.GROUP_ROOM) conversation.title else null,
@@ -1068,8 +1201,14 @@ class ChatRepository(
                 isSticker = true,
                 createdAt = now,
             )
-            mesh.sendPacketBytes(targets, packet)
+            val sent = mesh.sendPacketBytes(targets, packet) ||
+                mesh.sendPacketBytes(targets, packet.copy(senderAvatarBase64 = null))
+            if (!sent) {
+                dao.updateTransferState(msgId, 0f, MessageStatus.SENDING)
+            }
             recordQuest(encryptedMessagesSent = 1)
+        } else {
+            _relayStatusMessage.value = "Queued · will send automatically when connected."
         }
     }
 
@@ -1156,12 +1295,14 @@ class ChatRepository(
         val targets = resolveTargetEndpoints(conversation)
         val aesKey = resolveNearbyAesKey(conversation, profile.peerUuid)
         val myPub = crypto.getOrCreateIdentityPublicKeyBase64()
+        val fileAad = nearbyAadFor(conversation, profile.peerUuid, msgId, "|file")
+        val nameAad = nearbyAadFor(conversation, profile.peerUuid, msgId, "|name")
         val encryptedFile = aesKey?.let {
             val encTarget = File(context.cacheDir, "enc_stk_$msgId.bin")
-            if (crypto.encryptFile(it, localFile, encTarget, aad = "$conversationId|$msgId|file")) encTarget else null
+            if (crypto.encryptFile(it, localFile, encTarget, aad = fileAad)) encTarget else null
         }
         val encryptedTitle = aesKey?.let {
-            crypto.encryptText(it, localFile.name, aad = "$conversationId|$msgId|name")
+            crypto.encryptText(it, localFile.name, aad = nameAad)
         }
 
         dao.upsertMessage(
@@ -1295,8 +1436,705 @@ class ChatRepository(
         dao.deleteAllMessages()
         dao.deleteAllConversations()
         dao.deleteAllPeers()
+        dao.deleteAllStories()
         File(context.filesDir, "chat_media").deleteRecursively()
     }
+
+    suspend fun clearAllDataForUnlinkedLogout() = withContext(Dispatchers.IO) {
+        stopInternetRelayListeners()
+        clearAllHistory()
+        profileStore.clearAllLocalData()
+    }
+
+    suspend fun updateAnimatedBannerStyle(styleId: String) = withContext(Dispatchers.IO) {
+        profileStore.updateAnimatedBannerStyle(styleId)
+        if (relay.isSignedIn()) {
+            relay.publishSignedInIdentity(profileStore.profileFlow.first())
+        }
+    }
+
+    suspend fun getPeer(peerUuid: String): PeerEntity? = withContext(Dispatchers.IO) {
+        dao.getPeer(peerUuid)
+    }
+
+    suspend fun shareStory(
+        text: String,
+        mediaType: String = StoryMediaType.TEXT_GRADIENT,
+        gradientIndex: Int = 0,
+        photoUri: Uri? = null,
+        fontStyle: String = StoryFontStyle.CLEAN,
+        textAlign: String = StoryTextAlign.CENTER,
+    ) = withContext(Dispatchers.IO) {
+        val profile = profileStore.profileFlow.first()
+        val now = System.currentTimeMillis()
+        val expiresAt = now + 86_400_000L
+        val uid = relay.currentUserUid() ?: profile.peerUuid.ifBlank { "local_user" }
+        val photoBase64 = if (photoUri != null) encodeStoryPhotoBase64(photoUri) else null
+        val effectiveMediaType = if (photoBase64 != null) StoryMediaType.PHOTO else mediaType
+        val storyId = "st_${now}_${UUID.randomUUID().toString().take(6)}"
+        val badges = profile.earnedBadgeIds.toList()
+        val authorName = profile.nickname.ifBlank { "NearChat User" }.take(40)
+        val borderId = BorderIds.sanitize(profile.avatarBorderId)
+        val cleanFont = fontStyle.takeIf { it in StoryFontStyle.all } ?: StoryFontStyle.CLEAN
+        val cleanAlign = textAlign.takeIf { it in StoryTextAlign.all } ?: StoryTextAlign.CENTER
+        val initialTimestamps = mapOf(uid to now)
+
+        val entity = StoryEntity(
+            id = storyId,
+            authorUid = uid,
+            authorName = authorName,
+            authorAvatarColorIndex = profile.avatarColorIndex,
+            authorBorderId = borderId,
+            authorBadgesCsv = badges.joinToString(","),
+            text = text.trim().take(300),
+            mediaType = effectiveMediaType,
+            gradientIndex = gradientIndex.coerceIn(0, 7),
+            fontStyle = cleanFont,
+            textAlign = cleanAlign,
+            mediaBase64 = photoBase64,
+            viewersCsv = uid,
+            viewerTimestampsJson = json.encodeToString(initialTimestamps),
+            createdAt = now,
+            expiresAt = expiresAt,
+        )
+        dao.upsertStory(entity)
+
+        val storyDoc = StoryItem(
+            id = storyId,
+            authorUid = uid,
+            authorName = authorName,
+            authorAvatarColorIndex = profile.avatarColorIndex,
+            authorBorderId = borderId,
+            authorBadges = badges,
+            text = text.trim().take(300),
+            mediaType = effectiveMediaType,
+            gradientIndex = gradientIndex.coerceIn(0, 7),
+            fontStyle = cleanFont,
+            textAlign = cleanAlign,
+            mediaBase64 = photoBase64,
+            viewersList = listOf(uid),
+            viewerTimestamps = initialTimestamps,
+            createdAtLong = now,
+            expiresAtLong = expiresAt,
+        )
+        if (relay.isSignedIn()) {
+            relay.publishStory(storyDoc)
+        }
+        val endpoints = mesh.connectedSessions.value.keys.toList()
+        if (endpoints.isNotEmpty()) {
+            mesh.sendPacketBytes(
+                endpoints,
+                P2pPacket(
+                    packetType = PacketType.STORY_SHARE,
+                    messageId = storyId,
+                    senderPeerUuid = uid,
+                    senderNickname = authorName,
+                    senderAvatarColorIndex = profile.avatarColorIndex,
+                    senderBorderId = borderId,
+                    senderBadges = badges,
+                    body = text.trim().take(300),
+                    storyMediaType = effectiveMediaType,
+                    storyGradientIndex = gradientIndex.coerceIn(0, 7),
+                    storyMediaBase64 = photoBase64,
+                    storyExpiresAt = expiresAt,
+                    createdAt = now,
+                )
+            )
+        }
+        recordQuest(storiesShared = 1)
+    }
+
+    suspend fun markStoryViewed(story: StoryItem) = withContext(Dispatchers.IO) {
+        val profile = profileStore.profileFlow.first()
+        val myId = relay.currentUserUid() ?: profile.peerUuid.ifBlank { "local_user" }
+        val now = System.currentTimeMillis()
+        val updatedViewers = (story.viewersList + myId).distinct().take(50)
+        val updatedTimestamps = story.viewerTimestamps.toMutableMap().apply {
+            putIfAbsent(myId, now)
+        }
+        dao.upsertStory(
+            StoryEntity(
+                id = story.id,
+                authorUid = story.authorUid,
+                authorName = story.authorName,
+                authorAvatarColorIndex = story.authorAvatarColorIndex,
+                authorBorderId = story.authorBorderId,
+                authorBadgesCsv = story.authorBadges.joinToString(","),
+                text = story.text,
+                mediaType = story.mediaType,
+                gradientIndex = story.gradientIndex,
+                fontStyle = story.fontStyle,
+                textAlign = story.textAlign,
+                mediaBase64 = story.mediaBase64,
+                viewersCsv = updatedViewers.joinToString(","),
+                reactionsJson = json.encodeToString(story.reactions),
+                viewerTimestampsJson = json.encodeToString(updatedTimestamps),
+                createdAt = story.createdAtLong,
+                expiresAt = story.expiresAtLong,
+            )
+        )
+        if (relay.isSignedIn()) {
+            relay.markStoryViewed(story.id)
+        }
+    }
+
+    suspend fun reactToStory(story: StoryItem, emoji: String) = withContext(Dispatchers.IO) {
+        val profile = profileStore.profileFlow.first()
+        val myId = relay.currentUserUid() ?: profile.peerUuid.ifBlank { "local_user" }
+        val cleanEmoji = emoji.trim().take(8)
+        val updatedReactions = story.reactions.toMutableMap().apply {
+            put(myId, cleanEmoji)
+        }
+        val existing = dao.getStoryById(story.id)
+        if (existing != null) {
+            dao.upsertStory(existing.copy(reactionsJson = json.encodeToString(updatedReactions)))
+        }
+        if (relay.isSignedIn()) {
+            relay.reactToStory(story.id, cleanEmoji)
+        }
+    }
+
+    suspend fun deleteStory(story: StoryItem) = withContext(Dispatchers.IO) {
+        dao.deleteStoryById(story.id)
+        if (relay.isSignedIn()) {
+            relay.deleteStory(story.id)
+        }
+    }
+
+    suspend fun updateGroupMetadata(
+        conversationId: String,
+        description: String,
+        memberRoles: Map<String, String>,
+        blockedUids: List<String>,
+    ) = withContext(Dispatchers.IO) {
+        val cleanDesc = description.trim().take(240)
+        val rolesJson = json.encodeToString(memberRoles)
+        val blockedJson = json.encodeToString(blockedUids.distinct().take(25))
+        dao.updateGroupMetadata(conversationId, cleanDesc, rolesJson, blockedJson)
+        val conv = dao.getConversation(conversationId) ?: return@withContext
+        if (conv.transportMode == TransportMode.INTERNET) {
+            relay.updateGroupMetadata(conversationId, cleanDesc, memberRoles, blockedUids)
+        } else {
+            val targets = resolveTargetEndpoints(conv)
+            if (targets.isNotEmpty()) {
+                val profile = profileStore.profileFlow.first()
+                mesh.sendPacketBytes(
+                    targets,
+                    P2pPacket(
+                        packetType = PacketType.GROUP_META_UPDATE,
+                        messageId = UUID.randomUUID().toString(),
+                        senderPeerUuid = profile.peerUuid,
+                        senderNickname = profile.nickname.ifBlank { "NearChat User" },
+                        conversationType = ConversationType.GROUP_ROOM,
+                        roomCode = conv.roomCode,
+                        roomTitle = conv.title,
+                        groupDescription = cleanDesc,
+                        memberRolesJson = rolesJson,
+                        blockedPeerIdsJson = blockedJson,
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun updateGroupAppearance(
+        conversationId: String,
+        avatarBitmap: Bitmap? = null,
+        clearAvatar: Boolean = false,
+        bannerBitmap: Bitmap? = null,
+        clearBanner: Boolean = false,
+    ) = withContext(Dispatchers.IO) {
+        val conv = dao.getConversation(conversationId) ?: return@withContext
+        val nextAvatar = when {
+            clearAvatar -> null
+            avatarBitmap != null -> encodeCompactGroupImage(avatarBitmap, 160, 160, 18_000)
+            else -> conv.avatarThumbnailBase64
+        }
+        val nextBanner = when {
+            clearBanner -> null
+            bannerBitmap != null -> encodeCompactGroupImage(bannerBitmap, 360, 202, 32_000)
+            else -> conv.bannerThumbnailBase64
+        }
+        dao.updateGroupAppearance(
+            conversationId = conversationId,
+            avatarThumbnailBase64 = nextAvatar,
+            bannerThumbnailBase64 = nextBanner,
+        )
+        if (conv.transportMode == TransportMode.INTERNET) {
+            relay.updateGroupAppearance(
+                conversationId = conversationId,
+                avatarThumbnailBase64 = nextAvatar,
+                bannerThumbnailBase64 = nextBanner,
+            )
+        } else {
+            val targets = resolveTargetEndpoints(conv)
+            if (targets.isNotEmpty()) {
+                val profile = profileStore.profileFlow.first()
+                mesh.sendPacketBytes(
+                    targets,
+                    P2pPacket(
+                        packetType = PacketType.GROUP_META_UPDATE,
+                        messageId = UUID.randomUUID().toString(),
+                        senderPeerUuid = profile.peerUuid,
+                        senderNickname = profile.nickname.ifBlank { "NearChat User" },
+                        conversationType = ConversationType.GROUP_ROOM,
+                        roomCode = conv.roomCode,
+                        roomTitle = conv.title,
+                        groupDescription = conv.groupDescription,
+                        memberRolesJson = conv.memberRolesJson,
+                        blockedPeerIdsJson = conv.blockedPeerIdsJson,
+                        groupAvatarBase64 = nextAvatar,
+                        groupBannerBase64 = nextBanner,
+                        clearGroupAvatar = clearAvatar,
+                        clearGroupBanner = clearBanner,
+                    )
+                )
+            }
+        }
+    }
+
+    private fun encodeCompactGroupImage(
+        bitmap: Bitmap,
+        targetW: Int,
+        targetH: Int,
+        maxBytes: Int,
+    ): String {
+        val scaled = Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+        val baos = ByteArrayOutputStream()
+        var quality = 78
+        scaled.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+        while (baos.size() > maxBytes && quality > 35) {
+            baos.reset()
+            quality -= 10
+            scaled.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+        }
+        if (scaled !== bitmap) scaled.recycle()
+        return Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+    }
+
+    suspend fun submitReport(
+        targetUid: String,
+        targetName: String,
+        reason: String,
+        messageSnippet: String? = null,
+    ) = withContext(Dispatchers.IO) {
+        val profile = profileStore.profileFlow.first()
+        val myUid = relay.currentUserUid() ?: profile.peerUuid.ifBlank { "anonymous" }
+        val myName = profile.nickname.ifBlank { profile.userNumber.ifBlank { "User" } }
+        if (relay.isSignedIn()) {
+            relay.submitReport(myName, targetUid, targetName, reason, messageSnippet)
+                .onSuccess { doc ->
+                    _localReports.value = listOf(doc) + _localReports.value
+                    _relayStatusMessage.value = "Report against $targetName submitted."
+                }
+                .onFailure {
+                    val localDoc = UserReportDoc(
+                        id = "rep_${System.currentTimeMillis()}",
+                        reporterUid = myUid,
+                        reporterName = myName,
+                        targetUid = targetUid,
+                        targetName = targetName,
+                        reason = reason.trim().take(400),
+                        messageSnippet = messageSnippet,
+                        timestampLong = System.currentTimeMillis(),
+                    )
+                    _localReports.value = listOf(localDoc) + _localReports.value
+                    _relayStatusMessage.value = "Report logged locally."
+                }
+        } else {
+            val localDoc = UserReportDoc(
+                id = "rep_${System.currentTimeMillis()}",
+                reporterUid = myUid,
+                reporterName = myName,
+                targetUid = targetUid,
+                targetName = targetName,
+                reason = reason.trim().take(400),
+                messageSnippet = messageSnippet,
+                timestampLong = System.currentTimeMillis(),
+            )
+            _localReports.value = listOf(localDoc) + _localReports.value
+            _relayStatusMessage.value = "Report against $targetName submitted."
+        }
+    }
+
+    suspend fun grantBorderToUser(userNumber: String, borderId: String) = withContext(Dispatchers.IO) {
+        val cleanNum = userNumber.trim().removePrefix("#")
+        val cleanBorder = BorderIds.sanitize(borderId)
+        val profile = profileStore.profileFlow.first()
+        if (cleanNum == profile.userNumber) {
+            profileStore.grantBorderLocally(cleanBorder)
+            profileStore.selectAvatarBorder(cleanBorder)
+            broadcastUpdatedProfile()
+        }
+        if (relay.isSignedIn()) {
+            relay.grantPrivilegeByNumber(cleanNum, "BORDER", cleanBorder)
+                .onSuccess { _relayStatusMessage.value = "Border '$cleanBorder' granted to #$cleanNum" }
+                .onFailure { _relayStatusMessage.value = it.localizedMessage ?: "Failed to grant border." }
+        } else {
+            _relayStatusMessage.value = "Border '$cleanBorder' granted to #$cleanNum"
+        }
+    }
+
+    suspend fun grantBadgeToUser(userNumber: String, badgeId: String) = withContext(Dispatchers.IO) {
+        val cleanNum = userNumber.trim().removePrefix("#")
+        val cleanBadge = badgeId.trim()
+        val profile = profileStore.profileFlow.first()
+        if (cleanNum == profile.userNumber) {
+            profileStore.grantBadgeLocally(cleanBadge)
+            broadcastUpdatedProfile()
+        }
+        if (relay.isSignedIn()) {
+            relay.grantPrivilegeByNumber(cleanNum, "BADGE", cleanBadge)
+                .onSuccess { _relayStatusMessage.value = "Badge '$cleanBadge' granted to #$cleanNum" }
+                .onFailure { _relayStatusMessage.value = it.localizedMessage ?: "Failed to grant badge." }
+        } else {
+            _relayStatusMessage.value = "Badge '$cleanBadge' granted to #$cleanNum"
+        }
+    }
+
+    // --- Real Voice & Video Calls ---
+
+    suspend fun startCall(conversationId: String, callType: String) = withContext(Dispatchers.IO) {
+        if (_activeCallState.value != null) return@withContext
+        val conv = dao.getConversation(conversationId) ?: return@withContext
+        val profile = profileStore.profileFlow.first()
+        val isVideo = callType == "VIDEO"
+        val callId = "call_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+        val peerId = conv.peerUuid ?: conv.roomCode ?: conversationId
+
+        val myUid = relay.currentUserUid()
+        if (conv.transportMode == TransportMode.INTERNET) {
+            if (_banReason.value != null) {
+                _relayStatusMessage.value = "Account suspended: ${_banReason.value}"
+                return@withContext
+            }
+            if (myUid == null || conv.peerUuid == null) {
+                _relayStatusMessage.value = "Sign in with Google to place Internet calls."
+                return@withContext
+            }
+            _activeCallState.value = ActiveCallState(
+                callId = callId,
+                conversationId = conversationId,
+                peerUuid = peerId,
+                peerName = conv.title,
+                peerBorderId = BorderIds.sanitize(conv.avatarBorderId),
+                peerColorIndex = conv.avatarColorIndex,
+                callType = callType,
+                status = CallSessionStatus.RINGING_OUTGOING,
+                transportMode = conv.transportMode,
+                isMuted = false,
+                isSpeakerOn = isVideo,
+                isCameraEnabled = isVideo,
+                useFrontCamera = true,
+            )
+            val now = System.currentTimeMillis()
+            val memberUids = listOf(myUid, conv.peerUuid).distinct()
+            val createRes = relay.createCallSession(
+                CallSessionDoc(
+                    callId = callId,
+                    callerUid = myUid,
+                    calleeUid = conv.peerUuid,
+                    memberUids = memberUids,
+                    callerName = profile.nickname.ifBlank { "NearChat User" },
+                    callerBorderId = BorderIds.sanitize(profile.avatarBorderId),
+                    callerAvatarColorIndex = profile.avatarColorIndex,
+                    callType = callType,
+                    status = "RINGING",
+                    createdAtLong = now,
+                    updatedAtLong = now,
+                )
+            )
+            if (createRes.isFailure) {
+                _activeCallState.value = null
+                _relayStatusMessage.value = createRes.exceptionOrNull()?.localizedMessage ?: "Could not start call."
+                return@withContext
+            }
+            attachInternetCallListeners(callId, myUid, isVideo)
+            scheduleOutgoingCallTimeout(callId)
+        } else {
+            val targets = resolveTargetEndpoints(conv)
+            if (targets.isEmpty()) {
+                _relayStatusMessage.value = "Peer is currently offline. Connect on Nearby first."
+                return@withContext
+            }
+            _activeCallState.value = ActiveCallState(
+                callId = callId,
+                conversationId = conversationId,
+                peerUuid = peerId,
+                peerName = conv.title,
+                peerBorderId = BorderIds.sanitize(conv.avatarBorderId),
+                peerColorIndex = conv.avatarColorIndex,
+                callType = callType,
+                status = CallSessionStatus.RINGING_OUTGOING,
+                transportMode = conv.transportMode,
+                isMuted = false,
+                isSpeakerOn = isVideo,
+                isCameraEnabled = isVideo,
+                useFrontCamera = true,
+            )
+            val sent = mesh.sendPacketBytes(
+                targets,
+                P2pPacket(
+                    packetType = PacketType.CALL_INVITE,
+                    messageId = callId,
+                    senderPeerUuid = profile.peerUuid,
+                    senderNickname = profile.nickname.ifBlank { "NearChat User" },
+                    senderAvatarColorIndex = profile.avatarColorIndex,
+                    senderBorderId = BorderIds.sanitize(profile.avatarBorderId),
+                    conversationType = conv.type,
+                    roomCode = conv.roomCode,
+                    callId = callId,
+                    callType = callType,
+                )
+            )
+            if (!sent) {
+                _activeCallState.value = null
+                _relayStatusMessage.value = "Could not send call invite."
+                return@withContext
+            }
+            scheduleOutgoingCallTimeout(callId)
+        }
+    }
+
+    private fun scheduleOutgoingCallTimeout(callId: String) {
+        outgoingCallTimeoutJob?.cancel()
+        outgoingCallTimeoutJob = scope.launch {
+            delay(45_000L)
+            val cur = _activeCallState.value
+            if (cur != null && cur.callId == callId && cur.status == CallSessionStatus.RINGING_OUTGOING) {
+                _relayStatusMessage.value = "No answer."
+                declineOrEndCall()
+            }
+        }
+    }
+
+    suspend fun acceptIncomingCall() = withContext(Dispatchers.IO) {
+        val current = _activeCallState.value ?: return@withContext
+        outgoingCallTimeoutJob?.cancel()
+        outgoingCallTimeoutJob = null
+        val isVideo = current.callType == "VIDEO"
+        _activeCallState.value = current.copy(
+            status = CallSessionStatus.CONNECTED,
+            connectedAtMs = System.currentTimeMillis(),
+            isSpeakerOn = isVideo,
+            isCameraEnabled = isVideo,
+        )
+        val myUid = relay.currentUserUid()
+        if (current.transportMode == TransportMode.INTERNET && myUid != null) {
+            relay.updateCallStatus(current.callId, "ACTIVE")
+            attachInternetCallListeners(current.callId, myUid, isVideo)
+        } else {
+            val profile = profileStore.profileFlow.first()
+            val targets = resolveCallEndpoints(current)
+            if (targets.isNotEmpty()) {
+                mesh.sendPacketBytes(
+                    targets,
+                    P2pPacket(
+                        packetType = PacketType.CALL_ANSWER,
+                        messageId = UUID.randomUUID().toString(),
+                        senderPeerUuid = profile.peerUuid,
+                        senderNickname = profile.nickname.ifBlank { "NearChat User" },
+                        callId = current.callId,
+                        callType = current.callType,
+                    )
+                )
+            }
+        }
+        startCallMediaStreaming(isVideo)
+    }
+
+    suspend fun declineOrEndCall() = withContext(Dispatchers.IO) {
+        val current = _activeCallState.value ?: return@withContext
+        val wasConnected = current.status == CallSessionStatus.CONNECTED
+        outgoingCallTimeoutJob?.cancel()
+        outgoingCallTimeoutJob = null
+        callMediaEngine.stopAudioStream()
+        activeCallSessionJob?.cancel()
+        activeCallSessionJob = null
+        activeCallSignalsJob?.cancel()
+        activeCallSignalsJob = null
+        seenCallSignalIds.clear()
+
+        if (current.transportMode == TransportMode.INTERNET && relay.isSignedIn()) {
+            val nextStatus = if (current.status == CallSessionStatus.RINGING_INCOMING) "DECLINED" else "ENDED"
+            relay.updateCallStatus(current.callId, nextStatus)
+        } else {
+            val profile = profileStore.profileFlow.first()
+            val targets = resolveCallEndpoints(current)
+            if (targets.isNotEmpty()) {
+                mesh.sendPacketBytes(
+                    targets,
+                    P2pPacket(
+                        packetType = PacketType.CALL_END,
+                        messageId = UUID.randomUUID().toString(),
+                        senderPeerUuid = profile.peerUuid,
+                        senderNickname = profile.nickname.ifBlank { "NearChat User" },
+                        callId = current.callId,
+                    )
+                )
+            }
+        }
+        _activeCallState.value = null
+        if (wasConnected) {
+            recordQuest(voiceCallsCompleted = 1)
+        }
+    }
+
+    fun toggleCallMute() {
+        val cur = _activeCallState.value ?: return
+        val next = !cur.isMuted
+        callMediaEngine.setMuted(next)
+        _activeCallState.value = cur.copy(isMuted = next)
+    }
+
+    fun toggleCallSpeaker() {
+        val cur = _activeCallState.value ?: return
+        val next = !cur.isSpeakerOn
+        callMediaEngine.setSpeakerphone(next)
+        _activeCallState.value = cur.copy(isSpeakerOn = next)
+    }
+
+    fun toggleCallCamera() {
+        val cur = _activeCallState.value ?: return
+        _activeCallState.value = cur.copy(isCameraEnabled = !cur.isCameraEnabled)
+    }
+
+    fun flipCallCamera() {
+        val cur = _activeCallState.value ?: return
+        _activeCallState.value = cur.copy(useFrontCamera = !cur.useFrontCamera)
+    }
+
+    fun sendLocalVideoFrame(base64Frame: String) {
+        val cur = _activeCallState.value ?: return
+        if (cur.status != CallSessionStatus.CONNECTED || !cur.isCameraEnabled) return
+        val now = System.currentTimeMillis()
+        if (now - lastVideoFrameSentAtMs < 240L) return
+        lastVideoFrameSentAtMs = now
+        scope.launch {
+            sendCallMediaSignal(cur, "VIDEO_FRAME", base64Frame)
+        }
+    }
+
+    fun onCallPermissionsGranted() {
+        val cur = _activeCallState.value ?: return
+        if (cur.status == CallSessionStatus.CONNECTED) {
+            startCallMediaStreaming(cur.callType == "VIDEO")
+        }
+    }
+
+    private fun startCallMediaStreaming(isVideo: Boolean) {
+        callMediaEngine.startAudioStream(speakerByDefault = isVideo) { audioChunkB64 ->
+            val cur = _activeCallState.value ?: return@startAudioStream
+            if (cur.status == CallSessionStatus.CONNECTED) {
+                scope.launch { sendCallMediaSignal(cur, "AUDIO", audioChunkB64) }
+            }
+        }
+    }
+
+    private suspend fun sendCallMediaSignal(call: ActiveCallState, signalType: String, payloadBase64: String) {
+        val myUid = relay.currentUserUid()
+        if (call.transportMode == TransportMode.INTERNET && myUid != null) {
+            val memberUids = listOf(myUid, call.peerUuid).distinct()
+            relay.sendCallSignal(call.callId, memberUids, signalType, payloadBase64)
+        } else {
+            val profile = profileStore.profileFlow.first()
+            val targets = resolveCallEndpoints(call)
+            if (targets.isNotEmpty()) {
+                mesh.sendPacketBytes(
+                    targets,
+                    P2pPacket(
+                        packetType = PacketType.CALL_MEDIA_FRAME,
+                        messageId = UUID.randomUUID().toString(),
+                        senderPeerUuid = profile.peerUuid,
+                        senderNickname = profile.nickname.ifBlank { "NearChat User" },
+                        callId = call.callId,
+                        callSignalType = signalType,
+                        body = payloadBase64,
+                    )
+                )
+            }
+        }
+    }
+
+    private fun attachInternetCallListeners(callId: String, myUid: String, isVideo: Boolean) {
+        activeCallSessionJob?.cancel()
+        activeCallSignalsJob?.cancel()
+        activeCallSessionJob = scope.launch {
+            relay.observeCallSession(callId).collect { doc ->
+                if (doc == null) return@collect
+                val cur = _activeCallState.value ?: return@collect
+                if (cur.callId != callId) return@collect
+                when (doc.status) {
+                    "ACTIVE" -> {
+                        if (cur.status != CallSessionStatus.CONNECTED) {
+                            outgoingCallTimeoutJob?.cancel()
+                            outgoingCallTimeoutJob = null
+                            _activeCallState.value = cur.copy(
+                                status = CallSessionStatus.CONNECTED,
+                                connectedAtMs = System.currentTimeMillis(),
+                            )
+                            startCallMediaStreaming(isVideo)
+                        }
+                    }
+                    "ENDED", "DECLINED" -> {
+                        outgoingCallTimeoutJob?.cancel()
+                        outgoingCallTimeoutJob = null
+                        callMediaEngine.stopAudioStream()
+                        activeCallSessionJob?.cancel()
+                        activeCallSignalsJob?.cancel()
+                        _activeCallState.value = null
+                    }
+                }
+            }
+        }
+        activeCallSignalsJob = scope.launch {
+            relay.observeCallSignals(myUid, callId).collect { signals ->
+                signals.forEach { sig ->
+                    if (sig.senderUid != myUid && seenCallSignalIds.add(sig.id)) {
+                        when (sig.signalType) {
+                            "AUDIO" -> callMediaEngine.playRemoteAudioChunk(sig.payloadBase64)
+                            "VIDEO_FRAME" -> {
+                                val cur = _activeCallState.value
+                                if (cur != null && cur.callId == callId) {
+                                    _activeCallState.value = cur.copy(remoteVideoFrameBase64 = sig.payloadBase64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun resolveCallEndpoints(call: ActiveCallState): List<String> {
+        return mesh.connectedSessions.value.values
+            .filter { it.peerUuid == call.peerUuid }
+            .map { it.endpointId }
+            .ifEmpty { mesh.connectedSessions.value.keys.toList() }
+    }
+
+    private fun encodeStoryPhotoBase64(uri: Uri): String? = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        var sample = 1
+        while (bounds.outWidth / sample > 900 || bounds.outHeight / sample > 900) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val bmp = context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, opts)
+        } ?: return null
+        val baos = ByteArrayOutputStream()
+        var quality = 76
+        bmp.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+        while (baos.size() > 420_000 && quality > 30) {
+            baos.reset()
+            quality -= 10
+            bmp.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+        }
+        bmp.recycle()
+        Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+    }.getOrNull()
 
     suspend fun broadcastUpdatedProfile() = withContext(Dispatchers.IO) {
         val profile = profileStore.profileFlow.first()
@@ -1336,6 +2174,22 @@ class ChatRepository(
                 if (user != null) {
                     profileStore.ensureUserNumber()
                     profileStore.grantDiamondVipIfEligible(user.email)
+                    val remote = relay.fetchDirectoryUser(user.uid)
+                    if (remote != null) {
+                        profileStore.restoreRemoteProfile(
+                            remoteNickname = remote.nickname,
+                            remoteAvatarThumb = remote.avatarThumbnailBase64,
+                            remoteBannerThumb = remote.bannerThumbnailBase64,
+                            remoteBio = remote.bio,
+                            remoteSocialLink = remote.socialLink,
+                            remoteGender = remote.gender,
+                            remoteBorderId = remote.avatarBorderId,
+                            remoteColorIndex = remote.avatarColorIndex,
+                            remoteUserNumber = remote.userNumber,
+                            remoteBadges = remote.earnedBadgeIds.toSet(),
+                            remoteAnimatedBannerStyle = remote.animatedBannerStyle,
+                        )
+                    }
                     val profile = profileStore.profileFlow.first()
                     relay.publishSignedInIdentity(profile).onSuccess { (_, claimedNumber) ->
                         if (claimedNumber != profile.userNumber) {
@@ -1361,17 +2215,192 @@ class ChatRepository(
                 staleIds.forEach { id ->
                     messageListenerJobs.remove(id)?.cancel()
                     relayConversationsById.remove(id)
+                    oldestLoadedMessageTimestamp.remove(id)
+                    hasMoreOlderMessagesById.remove(id)
                 }
             }
+        }
+        storiesListenerJob = scope.launch {
+            relay.observeStories().collect { remoteStories ->
+                val entities = remoteStories.map { s ->
+                    StoryEntity(
+                        id = s.id,
+                        authorUid = s.authorUid,
+                        authorName = s.authorName,
+                        authorAvatarColorIndex = s.authorAvatarColorIndex,
+                        authorBorderId = BorderIds.sanitize(s.authorBorderId),
+                        authorBadgesCsv = s.authorBadges.joinToString(","),
+                        text = s.text,
+                        mediaType = s.mediaType,
+                        gradientIndex = s.gradientIndex,
+                        fontStyle = s.fontStyle.ifBlank { StoryFontStyle.CLEAN },
+                        textAlign = s.textAlign.ifBlank { StoryTextAlign.CENTER },
+                        mediaBase64 = s.mediaBase64,
+                        viewersCsv = s.viewersList.joinToString(","),
+                        reactionsJson = json.encodeToString(s.reactions),
+                        viewerTimestampsJson = json.encodeToString(s.viewerTimestamps),
+                        createdAt = s.createdAtLong,
+                        expiresAt = s.expiresAtLong,
+                    )
+                }
+                dao.upsertStories(entities)
+            }
+        }
+        incomingCallsJob = scope.launch {
+            relay.observeIncomingCalls(uid).collect { calls ->
+                val active = _activeCallState.value
+                val ringing = calls.firstOrNull()
+                if (ringing == null) {
+                    if (active != null &&
+                        active.transportMode == TransportMode.INTERNET &&
+                        active.status == CallSessionStatus.RINGING_INCOMING
+                    ) {
+                        callMediaEngine.stopAudioStream()
+                        _activeCallState.value = null
+                    }
+                    return@collect
+                }
+                if (active != null &&
+                    active.transportMode == TransportMode.INTERNET &&
+                    active.status == CallSessionStatus.RINGING_INCOMING &&
+                    calls.none { it.callId == active.callId }
+                ) {
+                    callMediaEngine.stopAudioStream()
+                    _activeCallState.value = null
+                }
+                if (_activeCallState.value == null) {
+                    val convId = "inet_dm_${listOf(uid, ringing.callerUid).sorted().joinToString("_")}"
+                    _activeCallState.value = ActiveCallState(
+                        callId = ringing.callId,
+                        conversationId = convId,
+                        peerUuid = ringing.callerUid,
+                        peerName = ringing.callerName,
+                        peerBorderId = BorderIds.sanitize(ringing.callerBorderId),
+                        peerColorIndex = ringing.callerAvatarColorIndex,
+                        callType = ringing.callType,
+                        status = CallSessionStatus.RINGING_INCOMING,
+                        transportMode = TransportMode.INTERNET,
+                        isSpeakerOn = ringing.callType == "VIDEO",
+                        isCameraEnabled = ringing.callType == "VIDEO",
+                    )
+                }
+            }
+        }
+        val email = Firebase.auth.currentUser?.email
+        val isVip = AvatarBordersCatalog.isDiamondVipEmail(email)
+        if (isVip) {
+            reportsListenerJob = scope.launch {
+                relay.observeReports().collect { docs ->
+                    _remoteReports.value = docs
+                }
+            }
+        }
+        bannedUsersListenerJob = scope.launch {
+            if (isVip) {
+                relay.observeBannedUsers().collect { bans ->
+                    _bannedUsers.value = bans
+                    _activeBanDoc.value = null
+                    _banReason.value = null
+                }
+            } else {
+                val number = profileStore.ensureUserNumber()
+                relay.observeSelfBanStatus(uid, email, number).collect { match ->
+                    _bannedUsers.value = emptyList()
+                    _activeBanDoc.value = match
+                    if (match != null) {
+                        _banReason.value = match.reason.ifBlank { "Suspended by administrator." }
+                        _relayStatusMessage.value = "Account suspended: ${_banReason.value}"
+                    } else {
+                        _banReason.value = null
+                    }
+                }
+            }
+        }
+        grantsListenerJob = scope.launch {
+            val number = profileStore.ensureUserNumber()
+            relay.observeGrantsForNumber(number).collect { grants ->
+                var changed = false
+                grants.forEach { grant ->
+                    when (grant.grantType) {
+                        "BORDER" -> {
+                            profileStore.grantBorderLocally(grant.grantValue)
+                            changed = true
+                        }
+                        "BADGE" -> {
+                            profileStore.grantBadgeLocally(grant.grantValue)
+                            changed = true
+                        }
+                    }
+                }
+                if (changed) {
+                    relay.publishSignedInIdentity(profileStore.profileFlow.first())
+                }
+            }
+        }
+    }
+
+    suspend fun banUser(
+        targetId: String,
+        reason: String,
+        durationMs: Long = 0L,
+        adminNotes: String = "",
+        bannedUserNumber: String = "",
+    ) = withContext(Dispatchers.IO) {
+        val cleanTarget = targetId.trim()
+        if (cleanTarget.isEmpty()) return@withContext
+        val result = relay.banUser(
+            targetId = cleanTarget,
+            reason = reason.trim(),
+            durationMs = durationMs,
+            adminNotes = adminNotes.trim(),
+            bannedUserNumber = bannedUserNumber.trim(),
+        )
+        if (result.isSuccess) {
+            _relayStatusMessage.value = "Banned $cleanTarget"
+        } else {
+            _relayStatusMessage.value = result.exceptionOrNull()?.localizedMessage ?: "Failed to ban user."
+        }
+    }
+
+    suspend fun searchDirectoryUsersForAdmin(query: String): Result<List<DirectoryUser>> =
+        withContext(Dispatchers.IO) {
+            relay.searchUsersByEmailOrNickname(query)
+        }
+
+    suspend fun isUserNumberBanned(userNumber: String): Boolean = withContext(Dispatchers.IO) {
+        relay.isUserNumberBanned(userNumber)
+    }
+
+    suspend fun unbanUser(banId: String) = withContext(Dispatchers.IO) {
+        val result = relay.unbanUser(banId)
+        if (result.isSuccess) {
+            _relayStatusMessage.value = "User unbanned"
+        } else {
+            _relayStatusMessage.value = result.exceptionOrNull()?.localizedMessage ?: "Failed to unban user."
         }
     }
 
     private fun stopInternetRelayListeners() {
         conversationsListenerJob?.cancel()
         conversationsListenerJob = null
+        storiesListenerJob?.cancel()
+        storiesListenerJob = null
+        incomingCallsJob?.cancel()
+        incomingCallsJob = null
+        reportsListenerJob?.cancel()
+        reportsListenerJob = null
+        grantsListenerJob?.cancel()
+        grantsListenerJob = null
+        bannedUsersListenerJob?.cancel()
+        bannedUsersListenerJob = null
+        _bannedUsers.value = emptyList()
+        _activeBanDoc.value = null
+        _banReason.value = null
         messageListenerJobs.values.forEach { it.cancel() }
         messageListenerJobs.clear()
         relayConversationsById.clear()
+        oldestLoadedMessageTimestamp.clear()
+        hasMoreOlderMessagesById.clear()
     }
 
     private suspend fun syncRelayConversationToRoom(
@@ -1412,6 +2441,11 @@ class ChatRepository(
                     publicKeyBase64 = peerDirUser.publicKeyBase64,
                     firebaseUid = peerDirUser.uid,
                     userNumber = peerDirUser.userNumber.ifBlank { null },
+                    bio = peerDirUser.bio,
+                    socialLink = peerDirUser.socialLink,
+                    gender = peerDirUser.gender,
+                    badgesCsv = peerDirUser.earnedBadgeIds.joinToString(","),
+                    animatedBannerStyle = AnimatedBannerIds.sanitize(peerDirUser.animatedBannerStyle),
                     lastSeenAt = System.currentTimeMillis(),
                 )
             )
@@ -1449,6 +2483,44 @@ class ChatRepository(
         val preservedPreview = existing?.lastMessagePreview?.takeIf {
             it.isNotBlank() && it != "End-to-end encrypted chat"
         } ?: doc.lastMessagePreview
+        val rolesJson = if (doc.memberRoles.isNotEmpty()) json.encodeToString(doc.memberRoles) else existing?.memberRolesJson.orEmpty()
+        val blockedJson = if (doc.blockedUids.isNotEmpty()) json.encodeToString(doc.blockedUids) else existing?.blockedPeerIdsJson.orEmpty()
+        val groupDesc = doc.groupDescription.ifBlank { existing?.groupDescription.orEmpty() }
+
+        val resolvedAvatarThumb = if (isRoom) {
+            doc.groupAvatarThumbnailBase64 ?: existing?.avatarThumbnailBase64
+        } else {
+            peerAvatarThumb
+        }
+        val resolvedBannerThumb = if (isRoom) {
+            doc.groupBannerThumbnailBase64 ?: existing?.bannerThumbnailBase64
+        } else {
+            peerBannerThumb
+        }
+
+        val memberDirJson = if (isRoom) {
+            val snapshots = doc.memberUids.distinct().map { uid ->
+                val cachedPeer = dao.getPeer(uid)
+                GroupMemberSnapshot(
+                    id = uid,
+                    name = doc.memberNicknames[uid]?.takeIf { it.isNotBlank() }
+                        ?: cachedPeer?.nickname?.takeIf { it.isNotBlank() }
+                        ?: "Member ${uid.take(6)}",
+                    userNumber = cachedPeer?.userNumber.orEmpty(),
+                    colorIndex = doc.memberColors[uid] ?: cachedPeer?.avatarColorIndex ?: 0,
+                    borderId = BorderIds.sanitize(doc.memberBorders[uid] ?: cachedPeer?.avatarBorderId),
+                    avatarThumbnailBase64 = cachedPeer?.avatarThumbnailBase64,
+                    badges = cachedPeer?.badgesCsv
+                        ?.split(",")
+                        ?.map { it.trim() }
+                        ?.filter { it.isNotBlank() }
+                        .orEmpty(),
+                )
+            }
+            if (snapshots.isNotEmpty()) json.encodeToString(snapshots) else existing?.memberDirectoryJson.orEmpty()
+        } else {
+            existing?.memberDirectoryJson.orEmpty()
+        }
 
         dao.upsertConversation(
             ConversationEntity(
@@ -1461,15 +2533,19 @@ class ChatRepository(
                 roomCode = doc.roomCode,
                 avatarEmoji = "",
                 avatarColorIndex = peerColor,
-                avatarThumbnailBase64 = peerAvatarThumb,
+                avatarThumbnailBase64 = resolvedAvatarThumb,
                 avatarBorderId = peerBorder,
-                bannerThumbnailBase64 = peerBannerThumb,
+                bannerThumbnailBase64 = resolvedBannerThumb,
                 peerPublicKeyBase64 = peerPub ?: existing?.peerPublicKeyBase64,
                 roomKeyBase64 = resolvedRoomKeyB64,
                 ephemeralTtlSeconds = doc.ephemeralTtlSeconds,
                 unreadCount = existing?.unreadCount ?: 0,
                 lastMessagePreview = preservedPreview,
                 lastMessageAt = maxOf(existing?.lastMessageAt ?: 0L, remoteUpdatedMs),
+                groupDescription = groupDesc,
+                memberRolesJson = rolesJson,
+                blockedPeerIdsJson = blockedJson,
+                memberDirectoryJson = memberDirJson,
             )
         )
     }
@@ -1490,6 +2566,18 @@ class ChatRepository(
                 var newestIncomingPreview = ""
                 val autoReadAckIds = mutableListOf<String>()
                 val isCurrentlyViewing = isAppInForeground && activeConversationId == conversationId
+
+                val firstTs = remoteMsgs.firstNotNullOfOrNull { it.createdAt }
+                if (firstTs != null) {
+                    val prevOldest = oldestLoadedMessageTimestamp[conversationId]
+                    if (prevOldest == null || firstTs.toDate().before(prevOldest.toDate())) {
+                        oldestLoadedMessageTimestamp[conversationId] = firstTs
+                    }
+                }
+                if (!hasMoreOlderMessagesById.containsKey(conversationId)) {
+                    hasMoreOlderMessagesById[conversationId] =
+                        remoteMsgs.size >= InternetRelayRepository.MESSAGES_PAGE_SIZE.toInt()
+                }
 
                 remoteMsgs.forEach { doc ->
                     val isReadByOther = doc.readByUids.any { it != doc.senderUid }
@@ -1618,6 +2706,81 @@ class ChatRepository(
         }
     }
 
+    /**
+     * Loads the next older page of messages for an Internet conversation and caches them in Room.
+     * Returns true if more older pages may still be available.
+     */
+    suspend fun loadOlderInternetMessages(conversationId: String): Boolean = withContext(Dispatchers.IO) {
+        val uid = relay.currentUserUid() ?: return@withContext false
+        if (hasMoreOlderMessagesById[conversationId] == false) return@withContext false
+        val beforeTs = oldestLoadedMessageTimestamp[conversationId] ?: return@withContext false
+        val conv = dao.getConversation(conversationId) ?: return@withContext false
+        val relayDoc = relayConversationsById[conversationId]
+        val aesKey = resolveInternetAesKey(conv, relayDoc, uid) ?: return@withContext false
+
+        val older = relay.loadOlderMessages(uid, conversationId, beforeTs).getOrNull() ?: return@withContext false
+        if (older.isEmpty()) {
+            hasMoreOlderMessagesById[conversationId] = false
+            return@withContext false
+        }
+
+        older.firstNotNullOfOrNull { it.createdAt }?.let { oldestLoadedMessageTimestamp[conversationId] = it }
+
+        older.forEach { doc ->
+            if (dao.getMessageById(doc.id) != null) return@forEach
+            val decrypted = relay.decryptMessageContent(aesKey, conversationId, doc)
+            val createdMs = doc.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+            val expiresAt = if (doc.ttlSeconds > 0) createdMs + doc.ttlSeconds * 1000L else null
+            if (expiresAt != null && expiresAt <= System.currentTimeMillis()) {
+                relay.deleteRelayMessage(conversationId, doc.id)
+                return@forEach
+            }
+            var localAttachmentPath: String? = null
+            if (doc.mediaCiphertextBase64 != null) {
+                val plainMedia = relay.decryptMessageMedia(aesKey, conversationId, doc)
+                if (plainMedia != null) {
+                    localAttachmentPath = saveDecryptedBytesToChatMedia(
+                        bytes = plainMedia,
+                        preferredName = decrypted?.attachmentName ?: "media_${doc.id}",
+                    )
+                }
+            }
+            val isMe = doc.senderUid == uid
+            val isReadByOther = doc.readByUids.any { it != doc.senderUid }
+            dao.upsertMessage(
+                MessageEntity(
+                    messageId = doc.id,
+                    conversationId = conversationId,
+                    senderPeerUuid = doc.senderUid,
+                    senderName = doc.senderName,
+                    senderAvatarEmoji = "",
+                    senderAvatarColorIndex = doc.senderAvatarColorIndex,
+                    senderBorderId = BorderIds.sanitize(doc.senderBorderId),
+                    isFromMe = isMe,
+                    type = doc.type,
+                    body = decrypted?.body ?: "Unable to decrypt message",
+                    attachmentLocalPath = localAttachmentPath,
+                    attachmentName = decrypted?.attachmentName,
+                    attachmentMimeType = decrypted?.attachmentMimeType,
+                    attachmentSizeBytes = decrypted?.attachmentSizeBytes ?: 0L,
+                    durationMs = decrypted?.durationMs ?: 0L,
+                    stickerLabel = decrypted?.stickerLabel,
+                    transferProgress = 1f,
+                    status = if (isMe && isReadByOther) MessageStatus.READ else MessageStatus.DELIVERED,
+                    readAt = if (isMe && isReadByOther) System.currentTimeMillis() else null,
+                    encrypted = decrypted != null,
+                    ttlSeconds = doc.ttlSeconds,
+                    expiresAt = expiresAt,
+                    createdAt = createdMs,
+                )
+            )
+        }
+
+        val hasMore = older.size >= InternetRelayRepository.MESSAGES_PAGE_SIZE.toInt()
+        hasMoreOlderMessagesById[conversationId] = hasMore
+        hasMore
+    }
+
     // --- Nearby P2P Internal Helpers ---
 
     private suspend fun resolveNearbyAesKey(
@@ -1662,13 +2825,28 @@ class ChatRepository(
 
     private fun resolveTargetEndpoints(conversation: ConversationEntity): List<String> {
         val sessions = mesh.connectedSessions.value
-        return if (conversation.type == ConversationType.DIRECT) {
-            sessions.values
-                .filter { it.peerUuid == conversation.peerUuid }
-                .map { it.endpointId }
-        } else {
-            sessions.keys.toList()
+        if (conversation.type != ConversationType.DIRECT) {
+            return sessions.keys.toList()
         }
+        val byUuid = sessions.values
+            .filter { it.peerUuid != null && it.peerUuid == conversation.peerUuid }
+            .map { it.endpointId }
+        if (byUuid.isNotEmpty()) return byUuid
+
+        val targetNumber = conversation.peerUserNumber
+        if (!targetNumber.isNullOrBlank()) {
+            val byNumber = sessions.values
+                .filter { it.userNumber == targetNumber }
+                .map { it.endpointId }
+            if (byNumber.isNotEmpty()) return byNumber
+        }
+
+        // If exactly one connected peer is still awaiting handshake completion, deliver to it directly.
+        val unhandshaked = sessions.values.filter { it.peerUuid == null }.map { it.endpointId }
+        if (unhandshaked.size == 1 && sessions.size == 1) {
+            return unhandshaked
+        }
+        return emptyList()
     }
 
     private suspend fun sendHandshake(endpointId: String) {
@@ -1683,7 +2861,9 @@ class ChatRepository(
                 )
             }
         }
-        val packet = P2pPacket(
+        val compactAvatar = recompressBase64ForP2p(profile.avatarThumbnailBase64, maxDim = 128, maxRawBytes = 8_000)
+        val compactBanner = recompressBase64ForP2p(profile.bannerThumbnailBase64, maxDim = 220, maxRawBytes = 10_000)
+        val fullPacket = P2pPacket(
             packetType = PacketType.HANDSHAKE,
             messageId = UUID.randomUUID().toString(),
             senderPeerUuid = profile.peerUuid,
@@ -1692,12 +2872,87 @@ class ChatRepository(
             senderAvatarEmoji = "",
             senderAvatarColorIndex = profile.avatarColorIndex,
             senderBorderId = BorderIds.sanitize(profile.avatarBorderId),
-            senderAvatarBase64 = profile.avatarThumbnailBase64,
-            senderBannerBase64 = profile.bannerThumbnailBase64,
+            senderAvatarBase64 = compactAvatar,
+            senderBannerBase64 = compactBanner,
             senderPublicKeyBase64 = myPub,
+            senderBio = profile.bio,
+            senderSocialLink = profile.socialLink,
+            senderGender = profile.gender,
+            senderBadges = profile.earnedBadgeIds.toList(),
             hostedRooms = hostedRooms,
         )
-        mesh.sendPacketBytes(listOf(endpointId), packet)
+        // Nearby Connections hard-limits BYTES payloads to 32 KB: progressively strip images if needed so handshake never drops.
+        if (!mesh.sendPacketBytes(listOf(endpointId), fullPacket)) {
+            val avatarOnly = fullPacket.copy(senderBannerBase64 = null)
+            if (!mesh.sendPacketBytes(listOf(endpointId), avatarOnly)) {
+                mesh.sendPacketBytes(listOf(endpointId), avatarOnly.copy(senderAvatarBase64 = null))
+            }
+        }
+    }
+
+    private fun recompressBase64ForP2p(base64: String?, maxDim: Int, maxRawBytes: Int): String? {
+        if (base64.isNullOrBlank()) return null
+        return runCatching {
+            val raw = Base64.decode(base64, Base64.DEFAULT)
+            if (raw.size <= maxRawBytes) return Base64.encodeToString(raw, Base64.NO_WRAP)
+            val bmp = BitmapFactory.decodeByteArray(raw, 0, raw.size) ?: return null
+            val scale = (maxDim.toFloat() / maxOf(bmp.width, bmp.height).coerceAtLeast(1)).coerceAtMost(1f)
+            val targetW = (bmp.width * scale).toInt().coerceAtLeast(1)
+            val targetH = (bmp.height * scale).toInt().coerceAtLeast(1)
+            val scaled = if (scale < 1f) Bitmap.createScaledBitmap(bmp, targetW, targetH, true) else bmp
+            val out = ByteArrayOutputStream()
+            var q = 64
+            while (q >= 24) {
+                out.reset()
+                scaled.compress(Bitmap.CompressFormat.JPEG, q, out)
+                if (out.size() <= maxRawBytes) break
+                q -= 10
+            }
+            if (scaled !== bmp) scaled.recycle()
+            bmp.recycle()
+            if (out.size() <= maxRawBytes) Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP) else null
+        }.getOrNull()
+    }
+
+    private suspend fun flushPendingNearbyMessages(peerUuid: String, endpointId: String) {
+        val convId = "dm_$peerUuid"
+        val conv = dao.getConversation(convId) ?: return
+        val pending = dao.getRetryableOutgoingMessages(convId)
+        if (pending.isEmpty()) return
+        val profile = profileStore.profileFlow.first()
+        val myPub = crypto.getOrCreateIdentityPublicKeyBase64()
+        val aesKey = resolveNearbyAesKey(conv, profile.peerUuid)
+        val compactAvatar = recompressBase64ForP2p(profile.avatarThumbnailBase64, maxDim = 96, maxRawBytes = 4_000)
+
+        pending.forEach { msg ->
+            val aad = nearbyAadFor(conv, profile.peerUuid, msg.messageId)
+            val encrypted = aesKey?.let { crypto.encryptText(it, msg.body, aad = aad) }
+            val packet = P2pPacket(
+                packetType = PacketType.CHAT_TEXT,
+                messageId = msg.messageId,
+                senderPeerUuid = profile.peerUuid,
+                senderUserNumber = profile.userNumber.ifBlank { null },
+                senderNickname = profile.nickname.ifBlank { "NearChat User" },
+                senderAvatarColorIndex = profile.avatarColorIndex,
+                senderBorderId = BorderIds.sanitize(profile.avatarBorderId),
+                senderAvatarBase64 = compactAvatar,
+                senderPublicKeyBase64 = myPub,
+                senderBadges = profile.earnedBadgeIds.toList(),
+                conversationType = conv.type,
+                roomCode = conv.roomCode,
+                body = encrypted?.ciphertextBase64 ?: msg.body,
+                ivBase64 = encrypted?.ivBase64,
+                encrypted = encrypted != null,
+                ttlSeconds = msg.ttlSeconds,
+                isSticker = msg.type == MessageType.STICKER,
+                createdAt = msg.createdAt,
+            )
+            val sent = mesh.sendPacketBytes(listOf(endpointId), packet) ||
+                mesh.sendPacketBytes(listOf(endpointId), packet.copy(senderAvatarBase64 = null))
+            if (sent) {
+                dao.updateTransferState(msg.messageId, 1f, MessageStatus.SENT)
+            }
+        }
     }
 
     private suspend fun broadcastRoomAnnouncement(roomCode: String, title: String, ttlSeconds: Int) {
@@ -1730,7 +2985,13 @@ class ChatRepository(
                 when (event) {
                     is MeshEvent.PairingRequested -> {
                         val profile = profileStore.profileFlow.first()
-                        if (profile.notificationsEnabled && !isAppInForeground) {
+                        val knownPeers = dao.observePeers().first()
+                        val isKnown = knownPeers.any {
+                            it.nickname.equals(event.pending.endpointName, ignoreCase = true)
+                        }
+                        if (profile.autoAcceptKnownPeers && isKnown) {
+                            mesh.acceptConnection(event.pending.endpointId)
+                        } else if (profile.notificationsEnabled && !isAppInForeground) {
                             notificationManager.notifyPairingRequest(
                                 endpointId = event.pending.endpointId,
                                 peerName = event.pending.endpointName,
@@ -1794,7 +3055,14 @@ class ChatRepository(
         val rawFile = File(rawSavedPath)
         val safeName = meta.fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val decryptedFile = File(rawFile.parentFile, "dec_${meta.messageId}_$safeName")
-        val ok = crypto.decryptFile(aesKey, rawFile, decryptedFile, aad = "${meta.conversationId}|${meta.messageId}|file")
+        val canonicalAad = if (meta.conversationType == ConversationType.GROUP_ROOM) {
+            "${meta.conversationId}|${meta.messageId}|file"
+        } else {
+            canonicalDirectAad(profile.peerUuid, meta.senderPeerUuid, meta.messageId, "|file")
+        }
+        val legacyAad = "${meta.conversationId}|${meta.messageId}|file"
+        val ok = crypto.decryptFile(aesKey, rawFile, decryptedFile, aad = canonicalAad) ||
+            (canonicalAad != legacyAad && crypto.decryptFile(aesKey, rawFile, decryptedFile, aad = legacyAad))
         return if (ok) {
             rawFile.delete()
             decryptedFile.absolutePath
@@ -1819,6 +3087,10 @@ class ChatRepository(
                         bannerThumbnailBase64 = packet.senderBannerBase64,
                         publicKeyBase64 = packet.senderPublicKeyBase64,
                         userNumber = packet.senderUserNumber,
+                        bio = packet.senderBio,
+                        socialLink = packet.senderSocialLink,
+                        gender = packet.senderGender,
+                        badgesCsv = packet.senderBadges.joinToString(","),
                         lastSeenAt = System.currentTimeMillis(),
                     )
                 )
@@ -1857,6 +3129,7 @@ class ChatRepository(
                         )
                     )
                 }
+                flushPendingNearbyMessages(packet.senderPeerUuid, endpointId)
             }
 
             PacketType.ROOM_ANNOUNCE -> {
@@ -1970,8 +3243,17 @@ class ChatRepository(
                             ?: dao.getPeer(packet.senderPeerUuid)?.publicKeyBase64
                         peerPub?.let { crypto.deriveSharedAesKey(it, profile.peerUuid, packet.senderPeerUuid) }
                     }
+                    val canonicalAad = if (packet.conversationType == ConversationType.GROUP_ROOM) {
+                        "$convId|${packet.messageId}"
+                    } else {
+                        canonicalDirectAad(profile.peerUuid, packet.senderPeerUuid, packet.messageId)
+                    }
+                    val legacyAad = "$convId|${packet.messageId}"
                     aesKey?.let {
-                        crypto.decryptText(it, packet.body, packet.ivBase64, aad = "$convId|${packet.messageId}")
+                        crypto.decryptText(it, packet.body, packet.ivBase64, aad = canonicalAad)
+                            ?: if (canonicalAad != legacyAad) {
+                                crypto.decryptText(it, packet.body, packet.ivBase64, aad = legacyAad)
+                            } else null
                     } ?: "Encrypted message (key pending)"
                 } else {
                     packet.body
@@ -2048,8 +3330,17 @@ class ChatRepository(
                             ?: dao.getPeer(packet.senderPeerUuid)?.publicKeyBase64
                         peerPub?.let { crypto.deriveSharedAesKey(it, profile.peerUuid, packet.senderPeerUuid) }
                     }
+                    val canonicalAad = if (packet.conversationType == ConversationType.GROUP_ROOM) {
+                        "$convId|${packet.messageId}|name"
+                    } else {
+                        canonicalDirectAad(profile.peerUuid, packet.senderPeerUuid, packet.messageId, "|name")
+                    }
+                    val legacyAad = "$convId|${packet.messageId}|name"
                     aesKey?.let {
-                        crypto.decryptText(it, packet.body, packet.ivBase64, aad = "$convId|${packet.messageId}|name")
+                        crypto.decryptText(it, packet.body, packet.ivBase64, aad = canonicalAad)
+                            ?: if (canonicalAad != legacyAad) {
+                                crypto.decryptText(it, packet.body, packet.ivBase64, aad = legacyAad)
+                            } else null
                     } ?: packet.attachmentName ?: "Encrypted file"
                 } else {
                     packet.attachmentName ?: packet.body
@@ -2130,6 +3421,103 @@ class ChatRepository(
                     isRoom = packet.conversationType == ConversationType.GROUP_ROOM,
                 )
             }
+
+            PacketType.STORY_SHARE -> {
+                if (!recordSeenMessage(packet.messageId)) return
+                val exp = if (packet.storyExpiresAt > 0L) packet.storyExpiresAt else System.currentTimeMillis() + 86_400_000L
+                dao.upsertStory(
+                    StoryEntity(
+                        id = packet.messageId,
+                        authorUid = packet.senderPeerUuid,
+                        authorName = packet.senderNickname,
+                        authorAvatarColorIndex = packet.senderAvatarColorIndex,
+                        authorBorderId = BorderIds.sanitize(packet.senderBorderId),
+                        authorBadgesCsv = packet.senderBadges.joinToString(","),
+                        text = packet.body,
+                        mediaType = packet.storyMediaType,
+                        gradientIndex = packet.storyGradientIndex,
+                        mediaBase64 = packet.storyMediaBase64,
+                        viewersCsv = packet.senderPeerUuid,
+                        createdAt = packet.createdAt,
+                        expiresAt = exp,
+                    )
+                )
+            }
+
+            PacketType.CALL_INVITE -> {
+                val cId = packet.callId ?: return
+                if (_activeCallState.value == null) {
+                    val isVideo = packet.callType == "VIDEO"
+                    _activeCallState.value = ActiveCallState(
+                        callId = cId,
+                        conversationId = "dm_${packet.senderPeerUuid}",
+                        peerUuid = packet.senderPeerUuid,
+                        peerName = packet.senderNickname,
+                        peerBorderId = BorderIds.sanitize(packet.senderBorderId),
+                        peerColorIndex = packet.senderAvatarColorIndex,
+                        callType = packet.callType ?: "VOICE",
+                        status = CallSessionStatus.RINGING_INCOMING,
+                        transportMode = TransportMode.NEARBY,
+                        isSpeakerOn = isVideo,
+                        isCameraEnabled = isVideo,
+                    )
+                }
+            }
+
+            PacketType.CALL_ANSWER -> {
+                val cur = _activeCallState.value
+                if (cur != null && cur.callId == packet.callId) {
+                    outgoingCallTimeoutJob?.cancel()
+                    outgoingCallTimeoutJob = null
+                    val isVideo = cur.callType == "VIDEO"
+                    _activeCallState.value = cur.copy(
+                        status = CallSessionStatus.CONNECTED,
+                        connectedAtMs = System.currentTimeMillis(),
+                    )
+                    startCallMediaStreaming(isVideo)
+                }
+            }
+
+            PacketType.CALL_END -> {
+                val cur = _activeCallState.value
+                if (cur != null && cur.callId == packet.callId) {
+                    callMediaEngine.stopAudioStream()
+                    _activeCallState.value = null
+                }
+            }
+
+            PacketType.CALL_MEDIA_FRAME -> {
+                val cur = _activeCallState.value
+                if (cur != null && cur.callId == packet.callId && cur.status == CallSessionStatus.CONNECTED) {
+                    when (packet.callSignalType) {
+                        "AUDIO" -> callMediaEngine.playRemoteAudioChunk(packet.body)
+                        "VIDEO_FRAME" -> _activeCallState.value = cur.copy(remoteVideoFrameBase64 = packet.body)
+                    }
+                }
+            }
+
+            PacketType.GROUP_META_UPDATE -> {
+                val code = packet.roomCode ?: return
+                val convId = "room_$code"
+                dao.updateGroupMetadata(
+                    conversationId = convId,
+                    description = packet.groupDescription.orEmpty(),
+                    rolesJson = packet.memberRolesJson.orEmpty(),
+                    blockedJson = packet.blockedPeerIdsJson.orEmpty(),
+                )
+                if (packet.groupAvatarBase64 != null || packet.groupBannerBase64 != null ||
+                    packet.clearGroupAvatar || packet.clearGroupBanner
+                ) {
+                    val existing = dao.getConversation(convId)
+                    val nextAvatar = if (packet.clearGroupAvatar) null else (packet.groupAvatarBase64 ?: existing?.avatarThumbnailBase64)
+                    val nextBanner = if (packet.clearGroupBanner) null else (packet.groupBannerBase64 ?: existing?.bannerThumbnailBase64)
+                    dao.updateGroupAppearance(
+                        conversationId = convId,
+                        avatarThumbnailBase64 = nextAvatar,
+                        bannerThumbnailBase64 = nextBanner,
+                    )
+                }
+            }
         }
     }
 
@@ -2169,13 +3557,60 @@ class ChatRepository(
     }
 
     private suspend fun ensureConversationExists(conversationId: String, packet: P2pPacket) {
+        val peerBorder = BorderIds.sanitize(packet.senderBorderId)
+        val existingPeer = dao.getPeer(packet.senderPeerUuid)
+        if (existingPeer == null) {
+            dao.upsertPeer(
+                PeerEntity(
+                    peerUuid = packet.senderPeerUuid,
+                    nickname = packet.senderNickname,
+                    avatarEmoji = "",
+                    avatarColorIndex = packet.senderAvatarColorIndex,
+                    avatarThumbnailBase64 = packet.senderAvatarBase64,
+                    avatarBorderId = peerBorder,
+                    bannerThumbnailBase64 = packet.senderBannerBase64,
+                    publicKeyBase64 = packet.senderPublicKeyBase64,
+                    userNumber = packet.senderUserNumber,
+                    bio = packet.senderBio,
+                    socialLink = packet.senderSocialLink,
+                    gender = packet.senderGender,
+                    badgesCsv = packet.senderBadges.joinToString(","),
+                    lastSeenAt = packet.createdAt,
+                )
+            )
+        } else {
+            val mergedBadges = if (packet.senderBadges.isNotEmpty()) {
+                packet.senderBadges.joinToString(",")
+            } else {
+                existingPeer.badgesCsv
+            }
+            dao.upsertPeer(
+                existingPeer.copy(
+                    nickname = packet.senderNickname.ifBlank { existingPeer.nickname },
+                    avatarColorIndex = packet.senderAvatarColorIndex,
+                    avatarThumbnailBase64 = packet.senderAvatarBase64 ?: existingPeer.avatarThumbnailBase64,
+                    avatarBorderId = peerBorder,
+                    bannerThumbnailBase64 = packet.senderBannerBase64 ?: existingPeer.bannerThumbnailBase64,
+                    publicKeyBase64 = packet.senderPublicKeyBase64 ?: existingPeer.publicKeyBase64,
+                    userNumber = packet.senderUserNumber ?: existingPeer.userNumber,
+                    badgesCsv = mergedBadges,
+                    lastSeenAt = packet.createdAt,
+                )
+            )
+        }
+
         val existing = dao.getConversation(conversationId)
         if (existing != null) {
-            if (packet.senderPublicKeyBase64 != null &&
-                existing.type == ConversationType.DIRECT &&
-                existing.peerPublicKeyBase64 == null
-            ) {
-                dao.upsertConversation(existing.copy(peerPublicKeyBase64 = packet.senderPublicKeyBase64))
+            if (existing.type == ConversationType.DIRECT) {
+                dao.upsertConversation(
+                    existing.copy(
+                        peerUserNumber = packet.senderUserNumber ?: existing.peerUserNumber,
+                        avatarThumbnailBase64 = packet.senderAvatarBase64 ?: existing.avatarThumbnailBase64,
+                        avatarBorderId = peerBorder,
+                        bannerThumbnailBase64 = packet.senderBannerBase64 ?: existing.bannerThumbnailBase64,
+                        peerPublicKeyBase64 = packet.senderPublicKeyBase64 ?: existing.peerPublicKeyBase64,
+                    )
+                )
             }
             return
         }
@@ -2201,9 +3636,12 @@ class ChatRepository(
                     transportMode = TransportMode.NEARBY,
                     title = packet.senderNickname,
                     peerUuid = packet.senderPeerUuid,
+                    peerUserNumber = packet.senderUserNumber,
                     avatarEmoji = packet.senderAvatarEmoji,
                     avatarColorIndex = packet.senderAvatarColorIndex,
                     avatarThumbnailBase64 = packet.senderAvatarBase64,
+                    avatarBorderId = peerBorder,
+                    bannerThumbnailBase64 = packet.senderBannerBase64,
                     peerPublicKeyBase64 = packet.senderPublicKeyBase64,
                     ephemeralTtlSeconds = packet.ttlSeconds,
                     lastMessageAt = packet.createdAt,
@@ -2230,6 +3668,7 @@ class ChatRepository(
                     dao.deleteExpiredMessages(now)
                     affectedConvs.forEach { refreshConversationPreview(it) }
                 }
+                dao.deleteExpiredStories(now)
             }
         }
     }
@@ -2330,5 +3769,32 @@ class ChatRepository(
             } ?: return null
             CopiedMedia(file = destFile, displayName = displayName, mimeType = mimeType)
         }.getOrNull()
+    }
+
+    private fun nearbyAadFor(
+        conversation: ConversationEntity,
+        localPeerUuid: String,
+        messageId: String,
+        suffix: String = "",
+    ): String {
+        return if (conversation.type == ConversationType.GROUP_ROOM) {
+            "${conversation.conversationId}|$messageId$suffix"
+        } else {
+            val remoteId = conversation.peerUuid?.takeIf { it.isNotBlank() }
+                ?: conversation.conversationId.removePrefix("dm_")
+            canonicalDirectAad(localPeerUuid, remoteId, messageId, suffix)
+        }
+    }
+
+    companion object {
+        fun canonicalDirectAad(
+            idA: String,
+            idB: String,
+            messageId: String,
+            suffix: String = "",
+        ): String {
+            val pair = listOf(idA, idB).sorted()
+            return "dm_${pair[0]}_${pair[1]}|$messageId$suffix"
+        }
     }
 }

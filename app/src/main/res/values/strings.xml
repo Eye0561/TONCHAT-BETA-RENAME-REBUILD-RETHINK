@@ -4,9 +4,12 @@
 
     <!-- Navigation -->
     <string name="nav_chats">Chats</string>
+    <string name="nav_stories">Stories</string>
     <string name="nav_radar">Nearby</string>
     <string name="nav_internet">Internet</string>
+    <string name="nav_settings">Settings</string>
     <string name="nav_profile">Profile</string>
+    <string name="profile_header_cd">Open your profile</string>
 
     <!-- Startup Language Selection -->
     <string name="lang_picker_badge">7 Languages Available</string>
@@ -29,6 +32,12 @@
     <string name="onboarding_accent_color">Accent Color</string>
     <string name="onboarding_continue">Continue to NearChat</string>
     <string name="onboarding_default_name">Nearby Friend</string>
+    <string name="onboarding_google_signin">Sign in with Google</string>
+    <string name="onboarding_google_signin_hint">Sync your photo, banner, and cloud chats to your account</string>
+    <string name="onboarding_skip_near_chat">I just use NearChat</string>
+    <string name="onboarding_skip_hint">Skip account link and start with offline Nearby mesh</string>
+    <string name="onboarding_signed_in_as">Signed in as %1$s</string>
+    <string name="onboarding_profile_synced">Account linked · Profile synced</string>
 
     <!-- Chats List & Joined Search -->
     <string name="chats_subtitle">Nearby P2P &amp; E2EE Internet</string>
@@ -458,4 +467,125 @@
     <string name="assign_role_title">Manage Member Role</string>
     <string name="block_user_btn">Block User</string>
     <string name="unblock_user_btn">Unblock</string>
+
+    <!-- New Borders, Badges, Settings, Stories & Calls -->
+    <string name="border_prismatic_name">Prismatic Nebula</string>
+    <string name="border_prismatic_hint">Earn 100 combined points across messages, stories &amp; calls</string>
+    <string name="quest_prismatic_title">Nebula Ascendant</string>
+    <string name="quest_prismatic_desc">Reach 100 combined messages, stories, and calls</string>
+    <string name="badge_story_name">Story Creator</string>
+    <string name="badge_story_desc">Published 10 encrypted 24-hour stories</string>
+    <string name="badge_call_name">Call Champion</string>
+    <string name="badge_call_desc">Completed 5 secure voice or video calls</string>
+
+    <string name="settings_title">Settings</string>
+    <string name="settings_subtitle">Theme colors, language, privacy, relay account &amp; identity</string>
+    <string name="settings_theme_title">App Theme Color</string>
+    <string name="settings_theme_desc">Pick your palette across light, dark, and AMOLED Midnight modes</string>
+    <string name="settings_auto_accept_title">Auto-Accept Known Peers</string>
+    <string name="settings_auto_accept_desc">Automatically accept Nearby P2P connections from saved peers</string>
+
+    <string name="call_incoming_voice">Incoming Voice Call</string>
+    <string name="call_incoming_video">Incoming Video Call</string>
+    <string name="call_accept">Accept</string>
+    <string name="call_decline">Decline</string>
+    <string name="call_flip_camera">Flip Camera</string>
+    <string name="call_permission_needed">Microphone and camera access are needed for live calls.</string>
+
+    <string name="story_mode_text">Text Card</string>
+    <string name="story_mode_photo">Photo Story</string>
+    <string name="story_pick_photo">Choose Photo</string>
+    <string name="story_change_photo">Change Photo</string>
+    <string name="story_gradient_label">Background Gradient</string>
+    <string name="story_empty_title">No active 24h stories</string>
+    <string name="story_empty_subtitle">Post a gradient text card or photo story to share with your Nearby and Internet contacts for 24 hours.</string>
+    <string name="story_expires_in">Expires in %1$s</string>
+
+    <!-- Group Photos, Custom Wallpaper & Simplified UI -->
+    <string name="group_change_photo">Change Photo</string>
+    <string name="group_change_banner">Change Banner</string>
+    <string name="chat_menu_wallpaper">Chat Wallpaper</string>
+    <string name="cd_chat_wallpaper">Custom chat background wallpaper</string>
+    <string name="wallpaper_title">Chat Wallpaper</string>
+    <string name="wallpaper_subtitle">Pick a photo from gallery or select an encrypted gradient backdrop</string>
+    <string name="wallpaper_pick_photo">Choose Custom Photo</string>
+    <string name="wallpaper_reset">Reset</string>
+    <string name="wallpaper_dim_label">Background Dimming (Bubble Contrast)</string>
+    <string name="wallpaper_presets_title">Curated Backdrops</string>
+    <string name="wallpaper_preview_incoming">End-to-end encrypted chat is ready.</string>
+    <string name="wallpaper_preview_outgoing">Looking crisp and easy to read!</string>
+
+    <string name="profile_tab_edit">Edit Profile</string>
+    <string name="profile_tab_borders">Borders &amp; Quests</string>
+    <string name="vip_all_unlocked_badge">VIP · All 14 Borders &amp; 9 Badges Unlocked</string>
+
+    <string name="settings_section_appearance">Appearance</string>
+    <string name="settings_section_preferences">Chat &amp; Preferences</string>
+    <string name="settings_wallpaper_title">Chat Wallpaper</string>
+    <string name="settings_wallpaper_custom">Custom Photo</string>
+    <string name="settings_wallpaper_default">Default Clean</string>
+    <string name="load_older_messages">Load older messages</string>
+    <string name="loading_older_messages">Loading…</string>
+
+    <!-- New Borders & Gallery -->
+    <string name="border_astral_ripple_name">Astral Ripple</string>
+    <string name="border_astral_ripple_hint">Earn 30 points from stories, rooms, and voice notes</string>
+    <string name="quest_astral_ripple_title">Astral Signal</string>
+    <string name="quest_astral_ripple_desc">Share stories, join rooms, or send voice notes (30 pts)</string>
+    <string name="border_crimson_eclipse_name">Crimson Eclipse</string>
+    <string name="border_crimson_eclipse_hint">Complete 8 combined calls and custom stickers</string>
+    <string name="quest_crimson_eclipse_title">Eclipse Artisan</string>
+    <string name="quest_crimson_eclipse_desc">Complete 8 calls or custom stickers</string>
+    <string name="borders_more_btn">More</string>
+    <string name="borders_gallery_title">Border &amp; Quest Gallery</string>
+
+    <!-- Animated Profile Backgrounds -->
+    <string name="banner_anim_section_title">Animated Background</string>
+    <string name="banner_anim_section_desc">Smooth GPU-drawn profile backdrop synced with your account</string>
+    <string name="banner_anim_none">Static / Off</string>
+    <string name="banner_anim_aurora">Calm Aurora</string>
+    <string name="banner_anim_signal">Signal Drift</string>
+    <string name="banner_anim_starlight">Starlight Dust</string>
+    <string name="banner_anim_pulse">Soft Pulse</string>
+    <string name="banner_anim_horizon">Minimal Horizon</string>
+
+    <!-- Full-screen Photo Viewer -->
+    <string name="photo_viewer_close_cd">Close photo viewer</string>
+    <string name="photo_viewer_tap_hint">Tap photo to view full size</string>
+    <string name="photo_viewer_no_photo">No custom photo set</string>
+
+    <!-- Smart Logout -->
+    <string name="logout_btn_label">Log Out</string>
+    <string name="logout_unlinked_title">No Email Linked</string>
+    <string name="logout_unlinked_warning">Your profile, chats, borders, and local media are not linked to an email address. If you log out now, your local data will be permanently lost.</string>
+    <string name="logout_unlinked_confirm">Log Out &amp; Clear Data</string>
+    <string name="logout_link_email_btn">Link Email First</string>
+    <string name="logout_linked_done">Signed out. Your profile stays safely linked to your email.</string>
+    <string name="logout_unlinked_done">Logged out and local data cleared.</string>
+
+    <!-- Stories Enhancements -->
+    <string name="story_font_clean">Clean</string>
+    <string name="story_font_bold">Bold</string>
+    <string name="story_font_mono">Mono</string>
+    <string name="story_font_serif">Serif</string>
+    <string name="story_delete_btn">Delete Story</string>
+    <string name="story_deleted_msg">Story deleted</string>
+    <string name="story_viewers_title">Story Viewers</string>
+    <string name="story_no_viewers">No viewers yet</string>
+    <string name="story_hold_pause_hint">Hold to pause · Tap edges to jump</string>
+    <string name="story_reaction_sent">Sent %1$s reaction</string>
+
+    <!-- Admin Ban Enhancements -->
+    <string name="ban_duration_1h">1 Hour</string>
+    <string name="ban_duration_24h">24 Hours</string>
+    <string name="ban_duration_7d">7 Days</string>
+    <string name="ban_duration_30d">30 Days</string>
+    <string name="ban_duration_perm">Permanent</string>
+    <string name="ban_notes_hint">Internal admin notes (optional)</string>
+    <string name="ban_user_number_hint">User # to block re-registration (optional)</string>
+    <string name="ban_search_placeholder">Search user by name, email, or #number</string>
+    <string name="ban_appeal_label">Appeal contact: %1$s</string>
+    <string name="ban_permanent_label">Permanent suspension</string>
+    <string name="ban_expires_in">Suspension lifts in %1$s</string>
+    <string name="ban_number_blocked_error">This user number is currently suspended and cannot register a new profile.</string>
 </resources>

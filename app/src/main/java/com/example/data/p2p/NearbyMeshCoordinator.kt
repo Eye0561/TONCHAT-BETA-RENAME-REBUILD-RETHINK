@@ -50,6 +50,7 @@ class NearbyMeshCoordinator(private val context: Context) {
     companion object {
         private const val TAG = "NearbyMesh"
         const val SERVICE_ID = "com.aistudio.nearchat.xkqmpw.mesh"
+        const val MAX_BYTES_PAYLOAD_SIZE = 32_000
         private val STRATEGY = Strategy.P2P_CLUSTER
 
         fun requiredPermissions(): Array<String> {
@@ -230,6 +231,10 @@ class NearbyMeshCoordinator(private val context: Context) {
                     avatarBase64 = packet.senderAvatarBase64 ?: existing.avatarBase64,
                     bannerBase64 = packet.senderBannerBase64 ?: existing.bannerBase64,
                     publicKeyBase64 = packet.senderPublicKeyBase64 ?: existing.publicKeyBase64,
+                    bio = packet.senderBio,
+                    socialLink = packet.senderSocialLink,
+                    gender = packet.senderGender,
+                    badges = packet.senderBadges,
                     hostedRooms = packet.hostedRooms,
                 )
             )
@@ -243,14 +248,19 @@ class NearbyMeshCoordinator(private val context: Context) {
         }
     }
 
-    fun sendPacketBytes(endpointIds: List<String>, packet: P2pPacket) {
-        if (endpointIds.isEmpty()) return
+    fun sendPacketBytes(endpointIds: List<String>, packet: P2pPacket): Boolean {
+        if (endpointIds.isEmpty()) return false
         val bytes = json.encodeToString(packet).toByteArray(StandardCharsets.UTF_8)
+        if (bytes.size > MAX_BYTES_PAYLOAD_SIZE) {
+            Log.w(TAG, "sendPacketBytes skipped: packet ${packet.packetType} is ${bytes.size} bytes (max $MAX_BYTES_PAYLOAD_SIZE)")
+            return false
+        }
         val payload = Payload.fromBytes(bytes)
         connectionsClient.sendPayload(endpointIds, payload)
             .addOnFailureListener { e ->
-                Log.w(TAG, "sendPacketBytes failed", e)
+                Log.w(TAG, "sendPacketBytes failed (${packet.packetType}, ${bytes.size}B)", e)
             }
+        return true
     }
 
     fun sendFilePayload(
