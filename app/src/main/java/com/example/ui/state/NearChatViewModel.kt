@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.ai.GeminiAiRepository
 import com.example.data.local.ConversationEntity
 import com.example.data.local.MessageEntity
 import com.example.data.local.PeerEntity
@@ -24,17 +25,24 @@ import com.example.data.repository.ChatRepository
 import com.example.media.VoiceAudioController
 import com.example.media.VoicePlaybackState
 import com.example.media.VoiceRecordingState
+import com.example.ui.components.SystemNoticeAction
+import com.example.ui.components.SystemNoticeRequest
+import com.example.ui.components.SystemNoticeTone
 import com.google.firebase.auth.FirebaseUser
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -81,8 +89,23 @@ data class NearChatUiState(
     val activeCallState: ChatRepository.ActiveCallState? = null,
 )
 
+data class SmartReplyUiState(
+    val conversationId: String? = null,
+    val suggestions: List<String> = emptyList(),
+    val isLoading: Boolean = false,
+    val error: String? = null,
+)
+
+data class MessageTranslationState(
+    val translatedText: String? = null,
+    val targetLanguageLabel: String = "",
+    val isLoading: Boolean = false,
+    val error: String? = null,
+)
+
 class NearChatViewModel(
     private val repository: ChatRepository,
+    private val aiRepository: GeminiAiRepository = GeminiAiRepository(),
 ) : ViewModel() {
 
     private val mesh: NearbyMeshCoordinator = repository.mesh
@@ -104,9 +127,17 @@ class NearChatViewModel(
     private val selectedStory = MutableStateFlow<StoryItem?>(null)
     private val showCreateStoryDialog = MutableStateFlow(false)
 
+    private val _smartReplyState = MutableStateFlow(SmartReplyUiState())
+    val smartReplyState: StateFlow<SmartReplyUiState> = _smartReplyState.asStateFlow()
+    private var smartReplyJob: Job? = null
+
+    private val _translationStates = MutableStateFlow<Map<String, MessageTranslationState>>(emptyMap())
+    val translationStates: StateFlow<Map<String, MessageTranslationState>> = _translationStates.asStateFlow()
+
     val voiceRecordingState: StateFlow<VoiceRecordingState> = audio.recordingState
     val voicePlaybackState: StateFlow<VoicePlaybackState> = audio.playbackState
     val questUnlockedEvent: SharedFlow<String> = repository.questUnlockedEvent
+    val systemNoticeEvent: SharedFlow<SystemNoticeRequest> = repository.systemNoticeEvent
 
     init {
         viewModelScope.launch {
@@ -580,7 +611,14 @@ class NearChatViewModel(
             }
             hasNearbyPermissions.value = perms
             radioStatus.value = radio
-            if (!perms) return@launch
+            if (!perms) {
+                repository.emitSystemNotice(
+                    message = "Nearby permissions are needed to scan and connect with peers around you.",
+                    tone = SystemNoticeTone.ALERT,
+                    action = SystemNoticeAction.GRANT_PERMISSIONS,
+                )
+                return@launch
+            }
             if (uiState.value.isRadarActive) {
                 repository.stopDiscoveryAndAdvertising()
             } else {
@@ -669,6 +707,120 @@ class NearChatViewModel(
         viewModelScope.launch {
             repository.sendTextMessage(conversationId, text)
         }
+    }
+
+    fun toggleMessageReaction(messageId: String, emoji: String) {
+        viewModelScope.launch {
+            repository.toggleMessageReaction(messageId, emoji)
+        }
+    }
+
+    fun editTextMessage(messageId: String, newBody: String) {
+        viewModelScope.launch {
+            repository.editTextMessage(messageId, newBody)
+        }
+    }
+
+    fun forwardMessage(
+        sourceMessageId: String,
+        targetConversationId: String,
+        onDone: (Result<String>) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            val result = repository.forwardMessage(sourceMessageId, targetConversationId)
+            onDone(result)
+        }
+    }
+
+    fun requestSmartReplies(conversationId: String, recentMessages: List<MessageEntity>) {
+        smartReplyJob?.cancel()
+        smartReplyJob = viewModelScope.launch {
+            _smartReplyState.value = SmartReplyUiState(
+                conversationId = conversationId,
+                isLoading = true,
+            )
+            try {
+                val langTag = uiState.value.profile.appLanguageTag
+                val result = aiRepository.generateSmartReplies(recentMessages, langTag)
+                result.onSuccess { suggestions ->
+                    _smartReplyState.value = SmartReplyUiState(
+                        conversationId = conversationId,
+                        suggestions = suggestions,
+                        isLoading = false,
+                        error = null,
+                    )
+                }.onFailure { err ->
+                    _smartReplyState.value = SmartReplyUiState(
+                        conversationId = conversationId,
+                        suggestions = emptyList(),
+                        isLoading = false,
+                        error = err.localizedMessage ?: "Unable to generate smart replies.",
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _smartReplyState.value = SmartReplyUiState(
+                    conversationId = conversationId,
+                    suggestions = emptyList(),
+                    isLoading = false,
+                    error = e.localizedMessage ?: "Unable to generate smart replies.",
+                )
+            }
+        }
+    }
+
+    fun clearSmartReplies() {
+        smartReplyJob?.cancel()
+        _smartReplyState.value = SmartReplyUiState()
+    }
+
+    fun translateMessage(messageId: String, rawText: String) {
+        val langTag = uiState.value.profile.appLanguageTag
+        val langLabel = GeminiAiRepository.resolveLanguageDisplayName(langTag)
+        viewModelScope.launch {
+            _translationStates.update { current ->
+                current + (messageId to MessageTranslationState(
+                    targetLanguageLabel = langLabel,
+                    isLoading = true,
+                ))
+            }
+            try {
+                val result = aiRepository.translateMessage(rawText, langTag)
+                result.onSuccess { translated ->
+                    _translationStates.update { current ->
+                        current + (messageId to MessageTranslationState(
+                            translatedText = translated,
+                            targetLanguageLabel = langLabel,
+                            isLoading = false,
+                            error = null,
+                        ))
+                    }
+                }.onFailure { err ->
+                    _translationStates.update { current ->
+                        current + (messageId to MessageTranslationState(
+                            targetLanguageLabel = langLabel,
+                            isLoading = false,
+                            error = err.localizedMessage ?: "Translation failed.",
+                        ))
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _translationStates.update { current ->
+                    current + (messageId to MessageTranslationState(
+                        targetLanguageLabel = langLabel,
+                        isLoading = false,
+                        error = e.localizedMessage ?: "Translation failed.",
+                    ))
+                }
+            }
+        }
+    }
+
+    fun clearMessageTranslation(messageId: String) {
+        _translationStates.update { it - messageId }
     }
 
     fun sendMediaAttachment(conversationId: String, uri: Uri, isImage: Boolean) {
@@ -959,10 +1111,13 @@ class NearChatViewModel(
         val callState: ChatRepository.ActiveCallState?,
     )
 
-    class Factory(private val repository: ChatRepository) : ViewModelProvider.Factory {
+    class Factory(
+        private val repository: ChatRepository,
+        private val aiRepository: GeminiAiRepository = GeminiAiRepository(),
+    ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return NearChatViewModel(repository) as T
+            return NearChatViewModel(repository, aiRepository) as T
         }
     }
 }

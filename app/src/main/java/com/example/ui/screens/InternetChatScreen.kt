@@ -71,7 +71,13 @@ import com.example.data.local.ConversationEntity
 import com.example.data.local.ConversationType
 import com.example.data.local.TransportMode
 import com.example.data.remote.onGoogleSignInClicked
+import com.example.ui.components.GlassBackdrop
 import com.example.ui.components.PeerAvatar
+import com.example.ui.components.glassCardBorder
+import com.example.ui.components.glassCardColors
+import com.example.ui.components.glassCardElevation
+import com.example.ui.components.glassOutlinedFieldColors
+import com.example.ui.components.glassScaffoldContainerColor
 import com.example.ui.i18n.appStr
 import com.example.ui.state.NearChatUiState
 import com.example.ui.theme.LocalNearChatColors
@@ -98,9 +104,10 @@ fun InternetChatScreen(
     val user = uiState.currentUser
     val copiedToast = appStr(R.string.copied_user_number)
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
+    GlassBackdrop(modifier = modifier.fillMaxSize()) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = glassScaffoldContainerColor(),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
             if (user != null) {
@@ -335,11 +342,7 @@ fun InternetChatScreen(
                         },
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.surface,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                        ),
+                        colors = glassOutlinedFieldColors(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("internet_joined_search_input"),
@@ -401,7 +404,9 @@ fun InternetChatScreen(
                             item {
                                 Card(
                                     shape = RoundedCornerShape(20.dp),
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                    colors = glassCardColors(),
+                                    border = glassCardBorder(),
+                                    elevation = glassCardElevation(),
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Column(
@@ -456,6 +461,7 @@ fun InternetChatScreen(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -501,7 +507,9 @@ private fun InternetAuthGateView(
         Spacer(Modifier.height(16.dp))
         Card(
             shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            colors = glassCardColors(),
+            border = glassCardBorder(),
+            elevation = glassCardElevation(),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
@@ -571,8 +579,9 @@ private fun InternetConversationQuickCard(
     val isRoom = conversation.type == ConversationType.GROUP_ROOM
     Card(
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        colors = glassCardColors(),
+        border = glassCardBorder(),
+        elevation = glassCardElevation(),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))

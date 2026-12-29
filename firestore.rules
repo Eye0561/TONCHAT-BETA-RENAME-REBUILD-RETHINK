@@ -204,7 +204,9 @@ service cloud.firestore {
              (!('mediaCiphertextBase64' in data) || (data.mediaCiphertextBase64 is string && data.mediaCiphertextBase64.size() <= 900000)) &&
              (!('mediaIvBase64' in data) || (data.mediaIvBase64 is string && data.mediaIvBase64.size() >= 12 && data.mediaIvBase64.size() <= 64)) &&
              (!('readByUids' in data) || (data.readByUids is list && data.readByUids.size() <= 25)) &&
-             data.ttlSeconds in [-1, 0, 10, 30, 300] &&
+             (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 25)) &&
+              (!('editedAtLong' in data) || (data.editedAtLong is int && data.editedAtLong >= 0)) &&
+              data.ttlSeconds in [-1, 0, 10, 30, 300] &&
              isValidTimestamp(data.createdAt);
     }
 
@@ -371,7 +373,7 @@ service cloud.firestore {
                          isValidId(messageId) &&
                          request.auth.uid in incoming().memberUids &&
                          incoming().keys().hasAll(['memberUids', 'senderUid', 'senderName', 'senderAvatarColorIndex', 'type', 'ciphertextBase64', 'ivBase64', 'ttlSeconds', 'createdAt']) &&
-                         incoming().keys().hasOnly(['memberUids', 'senderUid', 'senderName', 'senderAvatarEmoji', 'senderAvatarColorIndex', 'senderBorderId', 'type', 'ciphertextBase64', 'ivBase64', 'mediaCiphertextBase64', 'mediaIvBase64', 'readByUids', 'ttlSeconds', 'createdAt']) &&
+                         incoming().keys().hasOnly(['memberUids', 'senderUid', 'senderName', 'senderAvatarEmoji', 'senderAvatarColorIndex', 'senderBorderId', 'type', 'ciphertextBase64', 'ivBase64', 'mediaCiphertextBase64', 'mediaIvBase64', 'readByUids', 'reactions', 'editedAtLong', 'ttlSeconds', 'createdAt']) &&
                          isValidRelayMessage(incoming()) &&
                          exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
                          request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.memberUids &&
@@ -381,11 +383,32 @@ service cloud.firestore {
                          isValidId(conversationId) &&
                          isValidId(messageId) &&
                          request.auth.uid in existing().memberUids &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['readByUids']) &&
-                         incoming().readByUids is list &&
-                         incoming().readByUids.size() <= 25 &&
-                         request.auth.uid in incoming().readByUids &&
-                         isOnlyAddingSelfToList('readByUids');
+                         (
+                           (incoming().diff(existing()).affectedKeys().hasOnly(['readByUids']) &&
+                            incoming().readByUids is list &&
+                            incoming().readByUids.size() <= 25 &&
+                            request.auth.uid in incoming().readByUids &&
+                            isOnlyAddingSelfToList('readByUids')) ||
+                           (incoming().diff(existing()).affectedKeys().hasOnly(['reactions']) &&
+                            incoming().reactions is map &&
+                            incoming().reactions.size() <= 25 &&
+                            isOnlyAddingSelfToOptionalMap('reactions') &&
+                            (!(request.auth.uid in incoming().reactions) ||
+                             (incoming().reactions[request.auth.uid] is string &&
+                              incoming().reactions[request.auth.uid].size() >= 1 &&
+                              incoming().reactions[request.auth.uid].size() <= 8))) ||
+                           (existing().senderUid == request.auth.uid &&
+                            existing().type == 'TEXT' &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['ciphertextBase64', 'ivBase64', 'editedAtLong']) &&
+                            incoming().ciphertextBase64 is string &&
+                            incoming().ciphertextBase64.size() >= 1 &&
+                            incoming().ciphertextBase64.size() <= 12000 &&
+                            incoming().ivBase64 is string &&
+                            incoming().ivBase64.size() >= 12 &&
+                            incoming().ivBase64.size() <= 64 &&
+                            incoming().editedAtLong is int &&
+                            incoming().editedAtLong > 0)
+                         );
 
         allow delete: if isSignedIn() &&
                          isValidId(conversationId) &&
@@ -449,8 +472,9 @@ service cloud.firestore {
                        incoming().memberUids.hasAll([incoming().callerUid, incoming().calleeUid]) &&
                        incoming().callType in ['VOICE', 'VIDEO'] &&
                        incoming().status in ['RINGING', 'ACTIVE', 'ENDED', 'DECLINED'] &&
+                       (!('callerAvatarThumbnailBase64' in incoming()) || incoming().callerAvatarThumbnailBase64 == null || (incoming().callerAvatarThumbnailBase64 is string && incoming().callerAvatarThumbnailBase64.size() <= 25000)) &&
                        incoming().keys().hasAll(['callId', 'callerUid', 'calleeUid', 'memberUids', 'callerName', 'callType', 'status', 'createdAtLong', 'updatedAtLong']) &&
-                       incoming().keys().hasOnly(['callId', 'callerUid', 'calleeUid', 'memberUids', 'callerName', 'callerBorderId', 'callerAvatarColorIndex', 'callType', 'status', 'createdAtLong', 'updatedAtLong']);
+                       incoming().keys().hasOnly(['callId', 'callerUid', 'calleeUid', 'memberUids', 'callerName', 'callerBorderId', 'callerAvatarColorIndex', 'callerAvatarThumbnailBase64', 'callType', 'status', 'createdAtLong', 'updatedAtLong']);
 
       allow update: if isSignedIn() &&
                        isValidId(callId) &&

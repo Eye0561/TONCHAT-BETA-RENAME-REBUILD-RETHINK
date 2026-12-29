@@ -333,7 +333,7 @@ fun CreateStoryDialog(
                         }
                     } else {
                         Text(
-                            text = storyText.ifBlank { "Type your encrypted status below…" },
+                            text = storyText.ifBlank { "Type your status below…" },
                             style = MaterialTheme.typography.headlineMedium.copy(
                                 fontFamily = resolvedFontFamily,
                                 fontWeight = resolvedFontWeight,

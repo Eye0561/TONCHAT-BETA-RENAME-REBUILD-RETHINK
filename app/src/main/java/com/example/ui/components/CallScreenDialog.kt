@@ -269,6 +269,7 @@ fun CallScreenDialog(
                                     colorIndex = callState.peerColorIndex,
                                     size = 128.dp,
                                     borderId = callState.peerBorderId,
+                                    thumbnailBase64 = callState.peerAvatarBase64,
                                     isOnline = isConnected,
                                 )
                                 Spacer(Modifier.height(22.dp))

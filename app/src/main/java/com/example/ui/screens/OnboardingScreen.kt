@@ -61,8 +61,12 @@ import com.example.data.preferences.BorderIds
 import com.example.data.preferences.UserProfile
 import com.example.ui.components.AvatarColorPickerRow
 import com.example.ui.components.CropAspect
+import com.example.ui.components.GlassBackdrop
 import com.example.ui.components.ImageCropperDialog
 import com.example.ui.components.PeerAvatar
+import com.example.ui.components.glassCardBorder
+import com.example.ui.components.glassCardColors
+import com.example.ui.components.glassCardElevation
 import com.example.ui.i18n.appStr
 
 import androidx.compose.material.icons.filled.CheckCircle
@@ -98,12 +102,14 @@ fun OnboardingScreen(
         onResult = { uri -> if (uri != null) pendingCropUri = uri },
     )
 
-    Box(
+    GlassBackdrop(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
             .safeDrawingPadding()
             .imePadding(),
+    ) {
+    Box(
+        modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
     ) {
         Column(
@@ -176,14 +182,9 @@ fun OnboardingScreen(
             // Startup Google Account Link & Skip
             Card(
                 shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (currentUser != null) {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                    } else {
-                        MaterialTheme.colorScheme.surface
-                    }
-                ),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                colors = glassCardColors(isSelected = currentUser != null),
+                border = glassCardBorder(isSelected = currentUser != null),
+                elevation = glassCardElevation(isSelected = currentUser != null),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("onboarding_auth_card"),
@@ -279,8 +280,9 @@ fun OnboardingScreen(
 
             Card(
                 shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                colors = glassCardColors(),
+                border = glassCardBorder(),
+                elevation = glassCardElevation(),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
@@ -375,6 +377,7 @@ fun OnboardingScreen(
                 )
             }
         }
+    }
     }
 
     val cropUri = pendingCropUri

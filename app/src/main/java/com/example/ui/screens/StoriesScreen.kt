@@ -56,8 +56,13 @@ import com.example.R
 import com.example.data.remote.StoryItem
 import com.example.data.remote.StoryMediaType
 import com.example.ui.components.CompactHeaderBadges
+import com.example.ui.components.GlassBackdrop
 import com.example.ui.components.PeerAvatar
 import com.example.ui.components.StoryGradientPresets
+import com.example.ui.components.glassCardBorder
+import com.example.ui.components.glassCardColors
+import com.example.ui.components.glassCardElevation
+import com.example.ui.components.glassScaffoldContainerColor
 import com.example.ui.i18n.appStr
 import com.example.ui.state.NearChatUiState
 import kotlinx.coroutines.Dispatchers
@@ -75,9 +80,10 @@ fun StoriesScreen(
     val myStories = uiState.stories.filter { it.authorUid == myUid || it.authorUid == "local_user" }
     val otherStories = uiState.stories.filterNot { it.authorUid == myUid || it.authorUid == "local_user" }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
+    GlassBackdrop(modifier = modifier.fillMaxSize()) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = glassScaffoldContainerColor(),
         floatingActionButton = {
             FloatingActionButton(
                 onClick = onAddStory,
@@ -113,7 +119,7 @@ fun StoriesScreen(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "24-hour encrypted status updates",
+                            text = "24-hour status updates",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -155,8 +161,9 @@ fun StoriesScreen(
             item {
                 Card(
                     shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    colors = glassCardColors(),
+                    border = glassCardBorder(),
+                    elevation = glassCardElevation(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(20.dp))
@@ -229,7 +236,9 @@ fun StoriesScreen(
                 item {
                     Card(
                         shape = RoundedCornerShape(22.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        colors = glassCardColors(),
+                        border = glassCardBorder(),
+                        elevation = glassCardElevation(),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
@@ -307,6 +316,7 @@ fun StoriesScreen(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -333,8 +343,9 @@ private fun StoryFeedCard(
 
     Card(
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        colors = glassCardColors(),
+        border = glassCardBorder(),
+        elevation = glassCardElevation(),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))

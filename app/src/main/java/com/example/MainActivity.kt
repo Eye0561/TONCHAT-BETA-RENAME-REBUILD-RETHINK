@@ -7,6 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.ai.configureAppCheck
 import com.example.notifications.NearChatNotificationManager
 import com.example.ui.NearChatApp
 import com.example.ui.state.NearChatViewModel
@@ -22,10 +23,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
         consumeIntent(intent)
         val app = application as NearChatApplication
-        val factory = NearChatViewModel.Factory(app.chatRepository)
+        val factory = NearChatViewModel.Factory(app.chatRepository, app.geminiAiRepository)
         setContent {
             val viewModel: NearChatViewModel = viewModel(factory = factory)
             NearChatApp(

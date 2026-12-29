@@ -78,6 +78,7 @@ object BadgeIds {
     const val SECURITY_EXPERT = "security_expert"
     const val STORY_CREATOR = "story_creator"
     const val CALL_CHAMPION = "call_champion"
+    const val DUAL_LINK = "dual_link"
     const val DIAMOND_VIP = "diamond_vip"
     const val MASTER_ADMIN = "master_admin"
 
@@ -89,6 +90,7 @@ object BadgeIds {
         SECURITY_EXPERT,
         STORY_CREATOR,
         CALL_CHAMPION,
+        DUAL_LINK,
         DIAMOND_VIP,
         MASTER_ADMIN,
     )
@@ -218,6 +220,7 @@ object AvatarBordersCatalog {
         BadgeSpec(BadgeIds.SECURITY_EXPERT, R.string.badge_security_name, R.string.badge_security_desc),
         BadgeSpec(BadgeIds.STORY_CREATOR, R.string.badge_story_name, R.string.badge_story_desc),
         BadgeSpec(BadgeIds.CALL_CHAMPION, R.string.badge_call_name, R.string.badge_call_desc),
+        BadgeSpec(BadgeIds.DUAL_LINK, R.string.badge_dual_link_name, R.string.badge_dual_link_desc),
         BadgeSpec(BadgeIds.DIAMOND_VIP, R.string.badge_vip_name, R.string.badge_vip_desc),
         BadgeSpec(BadgeIds.MASTER_ADMIN, R.string.badge_admin_name, R.string.badge_admin_desc),
     )
@@ -360,6 +363,7 @@ object AvatarBordersCatalog {
         if (progress.roomsJoinedOrCreated >= 3 || progress.encryptedMessagesSent >= 15) add(BadgeIds.SECURITY_EXPERT)
         if (progress.storiesShared >= 10) add(BadgeIds.STORY_CREATOR)
         if (progress.voiceCallsCompleted >= 5) add(BadgeIds.CALL_CHAMPION)
+        if (!email.isNullOrBlank()) add(BadgeIds.DUAL_LINK)
         if (isDiamondVipEmail(email)) {
             addAll(BadgeIds.allIds)
         }

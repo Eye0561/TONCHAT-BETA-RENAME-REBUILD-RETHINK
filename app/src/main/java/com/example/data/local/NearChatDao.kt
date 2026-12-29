@@ -102,9 +102,21 @@ interface NearChatDao {
     @Query(
         "SELECT * FROM messages WHERE conversationId = :conversationId " +
             "AND isFromMe = 1 AND status IN ('SENDING', 'FAILED') " +
-            "AND type IN ('TEXT', 'STICKER') ORDER BY createdAt ASC"
+            "AND type != 'SYSTEM' ORDER BY createdAt ASC"
     )
     suspend fun getRetryableOutgoingMessages(conversationId: String): List<MessageEntity>
+
+    @Query(
+        "SELECT * FROM messages WHERE isFromMe = 1 AND status IN ('SENDING', 'FAILED') " +
+            "AND type != 'SYSTEM' ORDER BY createdAt ASC"
+    )
+    suspend fun getAllRetryableOutgoingMessages(): List<MessageEntity>
+
+    @Query("UPDATE messages SET reactionsJson = :reactionsJson WHERE messageId = :messageId")
+    suspend fun updateMessageReactions(messageId: String, reactionsJson: String)
+
+    @Query("UPDATE messages SET body = :body, editedAt = :editedAt WHERE messageId = :messageId")
+    suspend fun updateMessageBodyAndEditedAt(messageId: String, body: String, editedAt: Long)
 
     @Query("DELETE FROM messages WHERE conversationId = :conversationId")
     suspend fun deleteMessagesForConversation(conversationId: String)

@@ -140,6 +140,8 @@
         "mediaCiphertextBase64": { "type": "string", "description": "Optional AES-256-GCM encrypted attachment bytes" },
         "mediaIvBase64": { "type": "string", "description": "Optional 12-byte GCM IV for encrypted attachment" },
         "readByUids": { "type": "array", "description": "UIDs that have read this message" },
+        "reactions": { "type": "object", "description": "Map of reactor UID to emoji string" },
+        "editedAtLong": { "type": "integer", "description": "Epoch ms of latest message edit" },
         "ttlSeconds": { "type": "integer", "description": "Disappearing TTL seconds" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" }
       },
@@ -182,6 +184,7 @@
         "callerName": { "type": "string" },
         "callerBorderId": { "type": "string" },
         "callerAvatarColorIndex": { "type": "integer" },
+        "callerAvatarThumbnailBase64": { "type": "string" },
         "callType": { "type": "string", "enum": ["VOICE", "VIDEO"] },
         "status": { "type": "string", "enum": ["RINGING", "ACTIVE", "ENDED", "DECLINED"] },
         "createdAtLong": { "type": "integer" },

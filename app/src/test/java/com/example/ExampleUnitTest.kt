@@ -9,8 +9,13 @@ import com.example.data.preferences.QuestProgress
 import com.example.data.preferences.UserProfileStore
 import com.example.data.remote.BannedUserDoc
 import com.example.data.repository.ChatRepository
+import com.example.ui.screens.formatReplyMessage
+import com.example.ui.screens.parseReplyMessage
+import com.example.ui.theme.buildThemePalettes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -57,7 +62,7 @@ class ExampleUnitTest {
                 email = email,
             )
             assertEquals(BadgeIds.allIds, badges)
-            assertEquals(9, badges.size)
+            assertEquals(10, badges.size)
         }
     }
 
@@ -129,5 +134,52 @@ class ExampleUnitTest {
         assertEquals(AnimatedBannerIds.NONE, AnimatedBannerIds.sanitize("sparkle_invalid"))
         assertEquals(AnimatedBannerIds.CALM_AURORA, AnimatedBannerIds.sanitize("  CALM_AURORA "))
         assertEquals(AnimatedBannerIds.MINIMAL_HORIZON, AnimatedBannerIds.sanitize(AnimatedBannerIds.MINIMAL_HORIZON))
+    }
+
+    @Test
+    fun dualLinkBadge_unlocksWhenEmailIsLinked() {
+        val unlinked = AvatarBordersCatalog.earnedBadgesForProgress(
+            progress = QuestProgress(),
+            email = null,
+        )
+        assertFalse(BadgeIds.DUAL_LINK in unlinked)
+
+        val linked = AvatarBordersCatalog.earnedBadgesForProgress(
+            progress = QuestProgress(),
+            email = "friend@example.com",
+        )
+        assertTrue(BadgeIds.DUAL_LINK in linked)
+    }
+
+    @Test
+    fun nearbyShortUid_matchesSingleLetterAndDigitAndIsDeterministic() {
+        val first = UserProfileStore.deriveNearbyShortUid("peer-uuid-alpha")
+        val second = UserProfileStore.deriveNearbyShortUid("peer-uuid-alpha")
+        assertEquals(first, second)
+        assertTrue("Expected $first to match ^[A-Z][0-9]$", first.matches(UserProfileStore.NEARBY_SHORT_UID_REGEX))
+
+        listOf("", "a", "user-123456", "xyz-999").forEach { seed ->
+            val uid = UserProfileStore.deriveNearbyShortUid(seed)
+            assertTrue("Expected $uid to match ^[A-Z][0-9]$", uid.matches(UserProfileStore.NEARBY_SHORT_UID_REGEX))
+        }
+    }
+
+    @Test
+    fun glassThemes_exposeGlassFlagsInLightAndDarkModes() {
+        assertTrue(buildThemePalettes("liquid_glass", darkTheme = false).second.isGlassTheme)
+        assertTrue(buildThemePalettes("liquid_glass", darkTheme = true).second.isGlassTheme)
+        assertTrue(buildThemePalettes("frosted_glass", darkTheme = false).second.isGlassTheme)
+        assertTrue(buildThemePalettes("frosted_glass", darkTheme = true).second.isGlassTheme)
+        assertFalse(buildThemePalettes("cobalt", darkTheme = false).second.isGlassTheme)
+    }
+
+    @Test
+    fun replyMessage_formatsAndParsesCleanly() {
+        val formatted = formatReplyMessage("Alex", "Meet at 5pm\nbring snacks", "Sounds good!")
+        val parsed = parseReplyMessage(formatted)
+        assertNotNull(parsed)
+        assertEquals("Alex: Meet at 5pm bring snacks", parsed!!.header)
+        assertEquals("Sounds good!", parsed.body)
+        assertNull(parseReplyMessage("Just a normal message"))
     }
 }

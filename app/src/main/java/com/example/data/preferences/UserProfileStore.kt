@@ -43,6 +43,7 @@ data class CustomStickerItem(
 data class UserProfile(
     val peerUuid: String = "",
     val userNumber: String = "",
+    val nearbyShortUid: String = "",
     val nickname: String = "",
     val bio: String = "",
     val socialLink: String = "",
@@ -78,6 +79,7 @@ class UserProfileStore(private val context: Context) {
     private object Keys {
         val PEER_UUID = stringPreferencesKey("peer_uuid")
         val USER_NUMBER = stringPreferencesKey("user_number")
+        val NEARBY_SHORT_UID = stringPreferencesKey("nearby_short_uid")
         val NICKNAME = stringPreferencesKey("nickname")
         val BIO = stringPreferencesKey("user_bio")
         val SOCIAL_LINK = stringPreferencesKey("user_social_link")
@@ -139,9 +141,20 @@ class UserProfileStore(private val context: Context) {
         val selectedBorder = BorderIds.sanitize(prefs[Keys.AVATAR_BORDER_ID])
         val effectiveBorder = if (selectedBorder in computedUnlocked) selectedBorder else BorderIds.CLASSIC
 
+        val rawPeerUuid = prefs[Keys.PEER_UUID].orEmpty()
+        val rawUserNumber = prefs[Keys.USER_NUMBER].orEmpty()
+        val nearbyShortUid = prefs[Keys.NEARBY_SHORT_UID]
+            ?.takeIf { it.matches(NEARBY_SHORT_UID_REGEX) }
+            ?: if (rawPeerUuid.isNotBlank() || rawUserNumber.isNotBlank()) {
+                deriveNearbyShortUid(rawPeerUuid.ifBlank { rawUserNumber })
+            } else {
+                ""
+            }
+
         UserProfile(
-            peerUuid = prefs[Keys.PEER_UUID].orEmpty(),
-            userNumber = prefs[Keys.USER_NUMBER].orEmpty(),
+            peerUuid = rawPeerUuid,
+            userNumber = rawUserNumber,
+            nearbyShortUid = nearbyShortUid,
             nickname = prefs[Keys.NICKNAME].orEmpty(),
             bio = prefs[Keys.BIO].orEmpty(),
             socialLink = prefs[Keys.SOCIAL_LINK].orEmpty(),
@@ -209,6 +222,29 @@ class UserProfileStore(private val context: Context) {
         return (100_000 + secureRandom.nextInt(900_000)).toString()
     }
 
+    fun generateNearbyShortUid(): String {
+        val letter = ('A' + secureRandom.nextInt(26))
+        val digit = secureRandom.nextInt(10)
+        return "$letter$digit"
+    }
+
+    suspend fun ensureNearbyShortUid(): String {
+        val prefs = context.profileDataStore.data.first()
+        val existing = prefs[Keys.NEARBY_SHORT_UID]
+        if (!existing.isNullOrBlank() && existing.matches(NEARBY_SHORT_UID_REGEX)) {
+            return existing
+        }
+        val seed = prefs[Keys.PEER_UUID].orEmpty().ifBlank { prefs[Keys.USER_NUMBER].orEmpty() }
+        val generated = if (seed.isNotBlank()) deriveNearbyShortUid(seed) else generateNearbyShortUid()
+        context.profileDataStore.edit { p ->
+            val current = p[Keys.NEARBY_SHORT_UID]
+            if (current.isNullOrBlank() || !current.matches(NEARBY_SHORT_UID_REGEX)) {
+                p[Keys.NEARBY_SHORT_UID] = generated
+            }
+        }
+        return context.profileDataStore.data.first()[Keys.NEARBY_SHORT_UID] ?: generated
+    }
+
     suspend fun saveProfile(
         nickname: String,
         avatarBorderId: String,
@@ -217,10 +253,12 @@ class UserProfileStore(private val context: Context) {
     ) {
         val uuid = ensurePeerUuid()
         val number = ensureUserNumber()
+        val shortNearby = ensureNearbyShortUid()
         val cleanBorder = BorderIds.sanitize(avatarBorderId)
         context.profileDataStore.edit { prefs ->
             prefs[Keys.PEER_UUID] = uuid
             prefs[Keys.USER_NUMBER] = number
+            prefs[Keys.NEARBY_SHORT_UID] = shortNearby
             prefs[Keys.NICKNAME] = nickname.trim().take(28)
             prefs[Keys.AVATAR_EMOJI] = ""
             prefs[Keys.AVATAR_COLOR_INDEX] = avatarColorIndex.coerceIn(0, 7)
@@ -250,6 +288,13 @@ class UserProfileStore(private val context: Context) {
     }
 
     suspend fun grantDiamondVipIfEligible(email: String?) {
+        val normalizedEmail = email?.trim()?.lowercase().orEmpty()
+        if (normalizedEmail.isNotBlank()) {
+            context.profileDataStore.edit { prefs ->
+                prefs[Keys.USER_EMAIL_HINT] = normalizedEmail
+                prefs[Keys.UNLOCKED_BADGES] = prefs[Keys.UNLOCKED_BADGES].orEmpty() + BadgeIds.DUAL_LINK
+            }
+        }
         if (!AvatarBordersCatalog.isDiamondVipEmail(email)) return
         context.profileDataStore.edit { prefs ->
             email?.let { prefs[Keys.USER_EMAIL_HINT] = it.trim().lowercase() }
@@ -703,5 +748,15 @@ class UserProfileStore(private val context: Context) {
 
     companion object {
         val USER_NUMBER_REGEX = Regex("^[0-9]{6}$")
+        val NEARBY_SHORT_UID_REGEX = Regex("^[A-Z][0-9]$")
+
+        fun deriveNearbyShortUid(seed: String): String {
+            val clean = seed.ifBlank { "near" }
+            val rawHash = clean.hashCode()
+            val nonNeg = if (rawHash == Int.MIN_VALUE) 0 else kotlin.math.abs(rawHash)
+            val letter = 'A' + (nonNeg % 26)
+            val digit = (nonNeg / 26) % 10
+            return "$letter$digit"
+        }
     }
 }

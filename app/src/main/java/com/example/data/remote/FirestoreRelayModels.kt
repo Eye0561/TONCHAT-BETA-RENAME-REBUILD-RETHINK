@@ -122,6 +122,8 @@ data class RelayMessageDoc(
     val mediaIvBase64: String? = null,
     val readByUids: List<String> = emptyList(),
     val ttlSeconds: Int = 0,
+    val editedAtLong: Long? = null,
+    val reactions: Map<String, String> = emptyMap(),
     @ServerTimestamp val createdAt: Timestamp? = null,
 )
 
@@ -135,6 +137,7 @@ data class CallSessionDoc(
     val callerName: String = "",
     val callerBorderId: String = "classic",
     val callerAvatarColorIndex: Int = 0,
+    val callerAvatarThumbnailBase64: String? = null,
     val callType: String = "VOICE",
     val status: String = "RINGING",
     val createdAtLong: Long = 0L,
@@ -213,4 +216,5 @@ data class EncryptedMessageContent(
     val attachmentSizeBytes: Long = 0L,
     val durationMs: Long = 0L,
     val stickerLabel: String? = null,
+    val forwardedFromName: String? = null,
 )

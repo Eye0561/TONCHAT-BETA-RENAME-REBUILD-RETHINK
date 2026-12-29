@@ -61,7 +61,13 @@ import com.example.data.local.ConversationEntity
 import com.example.data.local.ConversationType
 import com.example.data.local.EphemeralPreset
 import com.example.data.local.TransportMode
+import com.example.ui.components.GlassBackdrop
 import com.example.ui.components.PeerAvatar
+import com.example.ui.components.glassCardBorder
+import com.example.ui.components.glassCardColors
+import com.example.ui.components.glassCardElevation
+import com.example.ui.components.glassOutlinedFieldColors
+import com.example.ui.components.glassScaffoldContainerColor
 import com.example.ui.i18n.appStr
 import com.example.ui.state.ConversationFilter
 import com.example.ui.state.NearChatUiState
@@ -110,47 +116,64 @@ fun ChatsListScreen(
         }
     }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = onOpenQuickActions,
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.testTag("fab_quick_actions"),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Add,
-                    contentDescription = appStr(R.string.fab_quick_actions_cd),
-                )
-            }
-        },
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = 16.dp),
-        ) {
-            Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f),
+    GlassBackdrop(modifier = modifier.fillMaxSize()) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = glassScaffoldContainerColor(),
+            floatingActionButton = {
+                FloatingActionButton(
+                    onClick = onOpenQuickActions,
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.testTag("fab_quick_actions"),
                 ) {
-                    Text(
-                        text = appStr(R.string.app_name),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = appStr(R.string.fab_quick_actions_cd),
                     )
                 }
+            },
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(horizontal = 16.dp),
+            ) {
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(
+                            text = appStr(R.string.app_brand_base),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            border = glassCardBorder(),
+                        ) {
+                            Text(
+                                text = appStr(R.string.evo_badge),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -261,11 +284,7 @@ fun ChatsListScreen(
                 },
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surface,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                ),
+                colors = glassOutlinedFieldColors(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("chats_search_input"),
@@ -348,6 +367,7 @@ fun ChatsListScreen(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -365,14 +385,9 @@ private fun ConversationListCard(
 
     Card(
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isSelected) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-            } else {
-                MaterialTheme.colorScheme.surface
-            }
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (isSelected) 0.dp else 1.dp),
+        colors = glassCardColors(isSelected = isSelected),
+        border = glassCardBorder(isSelected = isSelected),
+        elevation = glassCardElevation(isSelected = isSelected),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))

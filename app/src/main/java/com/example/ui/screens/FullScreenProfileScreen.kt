@@ -412,7 +412,7 @@ fun FullScreenProfileScreen(
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                         ) {
                                             Text(
-                                                text = "#${profile.userNumber}",
+                                                text = if (currentUser != null) "Online #${profile.userNumber}" else "#${profile.userNumber}",
                                                 style = MaterialTheme.typography.labelLarge,
                                                 fontWeight = FontWeight.Bold,
                                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -424,6 +424,40 @@ fun FullScreenProfileScreen(
                                                 contentDescription = appStr(R.string.action_copy),
                                                 tint = MaterialTheme.colorScheme.primary,
                                                 modifier = Modifier.size(14.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                if (currentUser != null && profile.nearbyShortUid.isNotBlank()) {
+                                    val copiedNearbyMsg = appStr(R.string.copied_nearby_uid)
+                                    Surface(
+                                        shape = RoundedCornerShape(100.dp),
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(100.dp))
+                                            .clickable {
+                                                clipboard.setText(AnnotatedString(profile.nearbyShortUid))
+                                                scope.launch { snackbarHostState.showSnackbar(copiedNearbyMsg) }
+                                            }
+                                            .testTag("profile_copy_nearby_uid_button"),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                        ) {
+                                            Text(
+                                                text = "Nearby ${profile.nearbyShortUid}",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.testTag("profile_nearby_uid_value"),
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Icon(
+                                                imageVector = Icons.Filled.ContentCopy,
+                                                contentDescription = appStr(R.string.action_copy),
+                                                tint = MaterialTheme.colorScheme.secondary,
+                                                modifier = Modifier.size(13.dp),
                                             )
                                         }
                                     }

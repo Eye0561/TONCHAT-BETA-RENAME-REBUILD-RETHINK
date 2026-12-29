@@ -1,6 +1,7 @@
 package com.example
 
 import android.app.Application
+import com.example.data.ai.GeminiAiRepository
 import com.example.data.crypto.E2eeCryptoManager
 import com.example.data.local.NearChatDatabase
 import com.example.data.p2p.NearbyMeshCoordinator
@@ -16,6 +17,7 @@ class NearChatApplication : Application() {
     val meshCoordinator: NearbyMeshCoordinator by lazy { NearbyMeshCoordinator(this) }
     val e2eeCryptoManager: E2eeCryptoManager by lazy { E2eeCryptoManager(this) }
     val notificationManager: NearChatNotificationManager by lazy { NearChatNotificationManager(this) }
+    val geminiAiRepository: GeminiAiRepository by lazy { GeminiAiRepository() }
     val firestoreDb: FirebaseFirestore by lazy {
         FirebaseFirestore.getInstance(getString(R.string.firestore_database_id))
     }

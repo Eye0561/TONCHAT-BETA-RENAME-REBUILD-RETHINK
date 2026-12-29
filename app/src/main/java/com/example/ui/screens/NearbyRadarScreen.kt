@@ -74,13 +74,23 @@ import com.example.data.p2p.ConnectedPeerSession
 import com.example.data.p2p.DiscoveredPeer
 import com.example.data.p2p.DiscoveredRoom
 import com.example.data.p2p.NearbyMeshCoordinator
+import com.example.ui.components.GlassBackdrop
 import com.example.ui.components.PeerAvatar
 import com.example.ui.components.ProfileViewDialog
 import com.example.ui.components.ProfileViewPayload
 import com.example.ui.components.ReportDialog
+import com.example.ui.components.glassCardBorder
+import com.example.ui.components.glassCardColors
+import com.example.ui.components.glassCardElevation
+import com.example.ui.components.glassScaffoldContainerColor
 import com.example.ui.i18n.appStr
 import com.example.ui.state.NearChatUiState
 import com.example.ui.theme.LocalNearChatColors
+import androidx.compose.ui.geometry.Offset
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 
 @Composable
 fun NearbyRadarScreen(
@@ -122,11 +132,12 @@ fun NearbyRadarScreen(
         },
     )
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-    ) { innerPadding ->
-        LazyColumn(
+    GlassBackdrop(modifier = modifier) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = glassScaffoldContainerColor(),
+        ) { innerPadding ->
+            LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
@@ -242,8 +253,8 @@ fun NearbyRadarScreen(
                     isRadarActive = uiState.isRadarActive,
                     hasPermissions = uiState.hasNearbyPermissions,
                     localNickname = uiState.profile.nickname.ifBlank { appStr(R.string.onboarding_default_name) },
-                    connectedCount = uiState.connectedSessions.size,
-                    discoveredCount = uiState.discoveredPeers.size,
+                    connectedSessions = uiState.connectedSessions,
+                    discoveredPeers = uiState.discoveredPeers,
                     onToggleRadar = {
                         if (!uiState.hasNearbyPermissions) {
                             permissionLauncher.launch(NearbyMeshCoordinator.requiredPermissions())
@@ -303,7 +314,9 @@ fun NearbyRadarScreen(
                 item {
                     Card(
                         shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        colors = glassCardColors(),
+                        border = glassCardBorder(),
+                        elevation = glassCardElevation(),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
@@ -346,6 +359,7 @@ fun NearbyRadarScreen(
                 }
             }
         }
+    }
     }
 
     val sessionToView = inspectedSession
@@ -415,17 +429,18 @@ private fun RadarHeroCard(
     isRadarActive: Boolean,
     hasPermissions: Boolean,
     localNickname: String,
-    connectedCount: Int,
-    discoveredCount: Int,
+    connectedSessions: Map<String, ConnectedPeerSession>,
+    discoveredPeers: List<DiscoveredPeer>,
     onToggleRadar: () -> Unit,
 ) {
     val primaryColor = MaterialTheme.colorScheme.primary
+    val connectedSignal = LocalNearChatColors.current.connectedSignal
     val transition = rememberInfiniteTransition(label = "radar_pulse")
     val pulseProgress by transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = LinearEasing),
+            animation = tween(durationMillis = 2400, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
         ),
         label = "pulse_progress",
@@ -433,8 +448,9 @@ private fun RadarHeroCard(
 
     Card(
         shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        colors = glassCardColors(),
+        border = glassCardBorder(),
+        elevation = glassCardElevation(),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -444,27 +460,37 @@ private fun RadarHeroCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
-                modifier = Modifier.size(84.dp),
+                modifier = Modifier.size(112.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val center = this.center
                     val maxR = size.minDimension / 2f
+                    // Subtle sonar crosshairs
+                    drawLine(
+                        color = primaryColor.copy(alpha = 0.14f),
+                        start = Offset(center.x - maxR * 0.9f, center.y),
+                        end = Offset(center.x + maxR * 0.9f, center.y),
+                        strokeWidth = 1.dp.toPx(),
+                    )
+                    drawLine(
+                        color = primaryColor.copy(alpha = 0.14f),
+                        start = Offset(center.x, center.y - maxR * 0.9f),
+                        end = Offset(center.x, center.y + maxR * 0.9f),
+                        strokeWidth = 1.dp.toPx(),
+                    )
                     if (isRadarActive) {
-                        val r1 = maxR * (0.35f + 0.65f * pulseProgress)
-                        val r2 = maxR * (0.35f + 0.65f * ((pulseProgress + 0.5f) % 1f))
-                        drawCircle(
-                            color = primaryColor.copy(alpha = (1f - pulseProgress) * 0.45f),
-                            radius = r1,
-                            center = center,
-                            style = Stroke(width = 3.dp.toPx()),
-                        )
-                        drawCircle(
-                            color = primaryColor.copy(alpha = (1f - ((pulseProgress + 0.5f) % 1f)) * 0.45f),
-                            radius = r2,
-                            center = center,
-                            style = Stroke(width = 3.dp.toPx()),
-                        )
+                        val phases = listOf(0f, 0.33f, 0.66f)
+                        phases.forEach { offset ->
+                            val phase = (pulseProgress + offset) % 1f
+                            val radius = maxR * (0.28f + 0.70f * phase)
+                            drawCircle(
+                                color = primaryColor.copy(alpha = (1f - phase) * 0.48f),
+                                radius = radius,
+                                center = center,
+                                style = Stroke(width = 2.4.dp.toPx()),
+                            )
+                        }
                     } else {
                         drawCircle(
                             color = primaryColor.copy(alpha = 0.2f),
@@ -473,11 +499,47 @@ private fun RadarHeroCard(
                             style = Stroke(width = 2.dp.toPx()),
                         )
                     }
+
+                    // Directional peer blips positioned deterministically on polar orbits
+                    connectedSessions.values.take(6).forEach { session ->
+                        val seed = abs((session.peerUuid ?: session.endpointId).hashCode())
+                        val angleRad = ((seed % 360) * PI / 180.0)
+                        val orbit = maxR * (0.48f + ((seed / 360) % 14) * 0.01f)
+                        val bx = center.x + (orbit * cos(angleRad)).toFloat()
+                        val by = center.y + (orbit * sin(angleRad)).toFloat()
+                        drawCircle(
+                            color = connectedSignal.copy(alpha = 0.26f),
+                            radius = 6.dp.toPx(),
+                            center = Offset(bx, by),
+                        )
+                        drawCircle(
+                            color = connectedSignal,
+                            radius = 3.2.dp.toPx(),
+                            center = Offset(bx, by),
+                        )
+                    }
+                    discoveredPeers.take(6).forEach { peer ->
+                        val seed = abs(peer.endpointId.hashCode())
+                        val angleRad = ((seed % 360) * PI / 180.0)
+                        val orbit = maxR * (0.72f + ((seed / 360) % 18) * 0.01f)
+                        val bx = center.x + (orbit * cos(angleRad)).toFloat()
+                        val by = center.y + (orbit * sin(angleRad)).toFloat()
+                        drawCircle(
+                            color = primaryColor.copy(alpha = 0.22f),
+                            radius = 5.5.dp.toPx(),
+                            center = Offset(bx, by),
+                        )
+                        drawCircle(
+                            color = primaryColor,
+                            radius = 2.8.dp.toPx(),
+                            center = Offset(bx, by),
+                        )
+                    }
                 }
                 Surface(
                     shape = CircleShape,
                     color = if (isRadarActive) primaryColor else MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.size(48.dp),
+                    modifier = Modifier.size(46.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -505,7 +567,7 @@ private fun RadarHeroCard(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = appStr(R.string.radar_stats, connectedCount, discoveredCount),
+                    text = appStr(R.string.radar_stats, connectedSessions.size, discoveredPeers.size),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -640,8 +702,9 @@ private fun ConnectedPeerCard(
 ) {
     Card(
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        colors = glassCardColors(),
+        border = glassCardBorder(),
+        elevation = glassCardElevation(),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -707,8 +770,9 @@ private fun DiscoveredPeerCard(
 ) {
     Card(
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        colors = glassCardColors(),
+        border = glassCardBorder(),
+        elevation = glassCardElevation(),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -760,8 +824,9 @@ private fun DiscoveredRoomCard(
 ) {
     Card(
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        colors = glassCardColors(),
+        border = glassCardBorder(),
+        elevation = glassCardElevation(),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(

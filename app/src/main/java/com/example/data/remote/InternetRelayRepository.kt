@@ -457,7 +457,7 @@ class InternetRelayRepository(
                     "memberPublicKeys" to memberPubKeys,
                     "wrappedRoomKeys" to emptyMap<String, String>(),
                     "ephemeralTtlSeconds" to EphemeralPreset.OFF,
-                    "lastMessagePreview" to "End-to-end encrypted chat",
+                    "lastMessagePreview" to "Private chat",
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
@@ -476,7 +476,7 @@ class InternetRelayRepository(
                         memberBorders = memberBorders,
                         memberPublicKeys = memberPubKeys,
                         ephemeralTtlSeconds = EphemeralPreset.OFF,
-                        lastMessagePreview = "End-to-end encrypted chat",
+                        lastMessagePreview = "Private chat",
                         createdAt = now,
                         updatedAt = now,
                     )
@@ -544,7 +544,7 @@ class InternetRelayRepository(
                 "memberPublicKeys" to memberPublicKeys,
                 "wrappedRoomKeys" to wrappedKeys,
                 "ephemeralTtlSeconds" to validTtl,
-                "lastMessagePreview" to "E2EE room created · Code $roomCode",
+                "lastMessagePreview" to "Room created · Code $roomCode",
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
@@ -579,7 +579,7 @@ class InternetRelayRepository(
                 memberPublicKeys = memberPublicKeys,
                 wrappedRoomKeys = wrappedKeys,
                 ephemeralTtlSeconds = validTtl,
-                lastMessagePreview = "E2EE room created · Code $roomCode",
+                lastMessagePreview = "Room created · Code $roomCode",
                 createdAt = now,
                 updatedAt = now,
             )
@@ -737,12 +737,12 @@ class InternetRelayRepository(
         }
 
         val safePreview = when (messageType) {
-            MessageType.IMAGE -> "Encrypted photo"
-            MessageType.FILE -> "Encrypted document"
-            MessageType.VOICE -> "Encrypted voice note"
-            MessageType.STICKER -> "Encrypted sticker"
+            MessageType.IMAGE -> "Photo"
+            MessageType.FILE -> "File"
+            MessageType.VOICE -> "Voice note"
+            MessageType.STICKER -> "Sticker"
             MessageType.SYSTEM -> content.body.take(80)
-            else -> "Encrypted message"
+            else -> "New message"
         }
 
         return try {
@@ -763,6 +763,63 @@ class InternetRelayRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, "conversations/$conversationId/messages/$messageId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun reactToMessage(
+        conversationId: String,
+        messageId: String,
+        emoji: String?,
+    ): Result<Unit> {
+        val myUid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        return try {
+            val msgRef = db.collection("conversations")
+                .document(conversationId)
+                .collection("messages")
+                .document(messageId)
+            val updateValue: Any = if (emoji.isNullOrBlank()) {
+                FieldValue.delete()
+            } else {
+                emoji.trim().take(8)
+            }
+            msgRef.update("reactions.$myUid", updateValue).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "conversations/$conversationId/messages/$messageId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun editEncryptedMessage(
+        conversationId: String,
+        messageId: String,
+        aesKey: SecretKey,
+        newContent: EncryptedMessageContent,
+        editedAtLong: Long,
+    ): Result<Unit> {
+        auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val payloadJson = json.encodeToString(newContent)
+        val encryptedBody = crypto.encryptText(aesKey, payloadJson, aad = "$conversationId|$messageId")
+        return try {
+            val msgRef = db.collection("conversations")
+                .document(conversationId)
+                .collection("messages")
+                .document(messageId)
+            msgRef.update(
+                mapOf(
+                    "ciphertextBase64" to encryptedBody.ciphertextBase64,
+                    "ivBase64" to encryptedBody.ivBase64,
+                    "editedAtLong" to editedAtLong,
+                ),
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "conversations/$conversationId/messages/$messageId")
             Result.failure(e)
         }
     }

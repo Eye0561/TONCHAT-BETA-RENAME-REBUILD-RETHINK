@@ -144,5 +144,8 @@ data class MessageEntity(
     val encrypted: Boolean = false,
     val ttlSeconds: Int = EphemeralPreset.OFF,
     val expiresAt: Long? = null,
+    val reactionsJson: String = "",
+    val editedAt: Long? = null,
+    val forwardedFromName: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
 )

@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Minimalist overlapping chat bubbles in strict monochrome white for Android status bar -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M16,3H6C4.34,3 3,4.34 3,6V13.5C3,14.88 4.12,16 5.5,16H6V18.6C6,19.04 6.53,19.26 6.84,18.95L9.79,16H16C17.66,16 19,14.66 19,13V6C19,4.34 17.66,3 16,3ZM17,13C17,13.55 16.55,14 16,14H8.96L7.5,15.46V14H5.5C5.22,14 5,13.78 5,13.5V6C5,5.45 5.45,5 6,5H16C16.55,5 17,5.45 17,6V13Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M20.5,8H19.8V13C19.8,15.1 18.1,16.8 16,16.8H11.5L10.3,18H16.2L19.16,20.95C19.47,21.26 20,21.04 20,20.6V18H20.5C21.88,18 23,16.88 23,15.5V10.5C23,9.12 21.88,8 20.5,8Z" />
+</vector>

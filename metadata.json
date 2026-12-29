@@ -1,6 +1,6 @@
 {
-  "name": "NearChat",
-  "description": "Serverless peer-to-peer chat app using Bluetooth and Wi-Fi Direct for offline 1-on-1 chats, local group rooms, disappearing messages, and photo/file sharing.",
+  "name": "NearChat EVO",
+  "description": "NearChat EVO — Serverless P2P Bluetooth/Wi-Fi Direct & global cloud messaging with animated glass themes, sonar radar, reactions, editing, forwarding, offline queue, and smart AI assistance.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

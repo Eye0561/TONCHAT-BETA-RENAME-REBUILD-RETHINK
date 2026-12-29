@@ -95,7 +95,8 @@ class NearChatNotificationManager(private val context: Context) {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notif_nearchat)
+            .setColor(0xFF2563EB.toInt())
             .setContentTitle(displayTitle)
             .setContentText(displayBody)
             .setSubText(res.getString(R.string.notif_encrypted_subtext))
@@ -138,7 +139,8 @@ class NearChatNotificationManager(private val context: Context) {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_PAIRING)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notif_nearchat)
+            .setColor(0xFF2563EB.toInt())
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))

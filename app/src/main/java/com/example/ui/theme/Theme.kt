@@ -28,6 +28,9 @@ data class NearChatExtendedColors(
     val incomingBubble: Color,
     val onIncomingBubble: Color,
     val surfaceElevated: Color,
+    val isGlassTheme: Boolean = false,
+    val glassBorder: Color = Color.Transparent,
+    val glassOverlay: Color = Color.Transparent,
 )
 
 data class ThemeColorOption(
@@ -45,6 +48,8 @@ val AppThemeOptions = listOf(
     ThemeColorOption("amber", "Warm Ochre", "Soft warm sunlit accent", Color(0xFFC27803), Color(0xFFFEF3D6)),
     ThemeColorOption("rose", "Muted Rose", "Subtle expressive berry accent", Color(0xFFC23B6F), Color(0xFFFCE8EF)),
     ThemeColorOption("cyan", "Mist Teal", "Crisp cool coastal accent", Color(0xFF13849B), Color(0xFFE0F3F7)),
+    ThemeColorOption("liquid_glass", "Liquid Glass", "Translucent luminous glass surfaces", Color(0xFF4F8FF7), Color(0xFFDCEBFF)),
+    ThemeColorOption("frosted_glass", "Frosted Glass", "Soft matte ice-glass finish", Color(0xFF5D7A99), Color(0xFFE6EDF5)),
     ThemeColorOption("amoled", "AMOLED Pitch", "Pure black minimal contrast", Color(0xFF7CA4F0), Color(0xFF141820)),
 )
 
@@ -285,6 +290,120 @@ fun buildThemePalettes(
                 ) to LightExtendedColors.copy(
                     outgoingBubble = Color(0xFF0891B2),
                     onOutgoingBubble = Color.White,
+                )
+            }
+        }
+        "liquid_glass" -> {
+            if (isDark) {
+                darkColorScheme(
+                    primary = Color(0xFF7CC4FF),
+                    onPrimary = Color(0xFF042642),
+                    primaryContainer = Color(0x99203A5C),
+                    onPrimaryContainer = Color(0xFFEAF5FF),
+                    secondary = Color(0xFF9ED6FF),
+                    secondaryContainer = Color(0x881D3149),
+                    onSecondaryContainer = Color(0xFFDCEEFF),
+                    background = Color(0xFF0A1422),
+                    onBackground = Color(0xFFF1F6FD),
+                    surface = Color(0xCC122136),
+                    onSurface = Color(0xFFF1F6FD),
+                    surfaceVariant = Color(0xB31B2F4B),
+                    onSurfaceVariant = Color(0xFFC0D4EC),
+                    outline = Color(0x6689B8F0),
+                    outlineVariant = Color(0x4475A5DE),
+                ) to DarkExtendedColors.copy(
+                    outgoingBubble = Color(0xD92B6CD4),
+                    onOutgoingBubble = Color(0xFFFFFFFF),
+                    incomingBubble = Color(0xBA1A2D46),
+                    onIncomingBubble = Color(0xFFF1F6FD),
+                    surfaceElevated = Color(0xC7162840),
+                    isGlassTheme = true,
+                    glassBorder = Color(0x52B7DBFF),
+                    glassOverlay = Color(0x1EFFFFFF),
+                )
+            } else {
+                lightColorScheme(
+                    primary = Color(0xFF286FE5),
+                    onPrimary = Color.White,
+                    primaryContainer = Color(0xCCDCEEFF),
+                    onPrimaryContainer = Color(0xFF0E2F66),
+                    secondary = Color(0xFF3E78A8),
+                    secondaryContainer = Color(0xC7E5F2FF),
+                    onSecondaryContainer = Color(0xFF15385A),
+                    background = Color(0xFFE8F1FC),
+                    onBackground = Color(0xFF0E1B2D),
+                    surface = Color(0xCCF7FBFF),
+                    onSurface = Color(0xFF0E1B2D),
+                    surfaceVariant = Color(0xB8E6F0FC),
+                    onSurfaceVariant = Color(0xFF3B506B),
+                    outline = Color(0x6687A8D6),
+                    outlineVariant = Color(0x449CB7DD),
+                ) to LightExtendedColors.copy(
+                    outgoingBubble = Color(0xE03174E8),
+                    onOutgoingBubble = Color.White,
+                    incomingBubble = Color(0xD9FFFFFF),
+                    onIncomingBubble = Color(0xFF0E1B2D),
+                    surfaceElevated = Color(0xD4F8FCFF),
+                    isGlassTheme = true,
+                    glassBorder = Color(0xA6FFFFFF),
+                    glassOverlay = Color(0x38FFFFFF),
+                )
+            }
+        }
+        "frosted_glass" -> {
+            if (isDark) {
+                darkColorScheme(
+                    primary = Color(0xFFA6C0DE),
+                    onPrimary = Color(0xFF102033),
+                    primaryContainer = Color(0xA8263445),
+                    onPrimaryContainer = Color(0xFFE8EFF7),
+                    secondary = Color(0xFFB8C9DC),
+                    secondaryContainer = Color(0x99232E3C),
+                    onSecondaryContainer = Color(0xFFDCE4EE),
+                    background = Color(0xFF11161D),
+                    onBackground = Color(0xFFECF1F7),
+                    surface = Color(0xCC1B222C),
+                    onSurface = Color(0xFFECF1F7),
+                    surfaceVariant = Color(0xB827313F),
+                    onSurfaceVariant = Color(0xFFBBC7D6),
+                    outline = Color(0x559BB0C9),
+                    outlineVariant = Color(0x388AA0B8),
+                ) to DarkExtendedColors.copy(
+                    outgoingBubble = Color(0xD14A6B8E),
+                    onOutgoingBubble = Color(0xFFF6F9FC),
+                    incomingBubble = Color(0xBF252E3B),
+                    onIncomingBubble = Color(0xFFECF1F7),
+                    surfaceElevated = Color(0xC9212935),
+                    isGlassTheme = true,
+                    glassBorder = Color(0x3CDDE7F2),
+                    glassOverlay = Color(0x14FFFFFF),
+                )
+            } else {
+                lightColorScheme(
+                    primary = Color(0xFF476382),
+                    onPrimary = Color.White,
+                    primaryContainer = Color(0xCCDFE7F0),
+                    onPrimaryContainer = Color(0xFF1E2D3D),
+                    secondary = Color(0xFF5D738C),
+                    secondaryContainer = Color(0xC7E7EDF4),
+                    onSecondaryContainer = Color(0xFF283747),
+                    background = Color(0xFFECEFF4),
+                    onBackground = Color(0xFF16202B),
+                    surface = Color(0xCFF5F7FA),
+                    onSurface = Color(0xFF16202B),
+                    surfaceVariant = Color(0xBFE6EBF2),
+                    onSurfaceVariant = Color(0xFF4B5B6E),
+                    outline = Color(0x5991A4BA),
+                    outlineVariant = Color(0x3D9AAEC4),
+                ) to LightExtendedColors.copy(
+                    outgoingBubble = Color(0xDE4D6B8C),
+                    onOutgoingBubble = Color.White,
+                    incomingBubble = Color(0xD6F8FAFC),
+                    onIncomingBubble = Color(0xFF16202B),
+                    surfaceElevated = Color(0xD9F4F7FA),
+                    isGlassTheme = true,
+                    glassBorder = Color(0x99FFFFFF),
+                    glassOverlay = Color(0x2EFFFFFF),
                 )
             }
         }

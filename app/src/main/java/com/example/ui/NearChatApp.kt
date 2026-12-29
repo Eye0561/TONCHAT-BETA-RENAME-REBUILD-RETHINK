@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -84,7 +86,13 @@ import com.example.ui.components.CreateStoryDialog
 import com.example.ui.components.JoinRoomByCodeDialog
 import com.example.ui.components.QuickActionsBottomSheet
 import com.example.ui.components.StoryViewerDialog
+import com.example.ui.components.SystemNotice
+import com.example.ui.components.SystemNoticeAction
+import com.example.ui.components.SystemNoticeTone
+import com.example.ui.components.SystemNotificationOverlay
 import com.example.ui.components.VerificationPairingDialog
+import com.example.ui.components.glassBarContainerColor
+import com.example.ui.components.glassScaffoldContainerColor
 import com.example.ui.i18n.LocalAppResources
 import com.example.ui.i18n.SupportedLanguages
 import com.example.ui.i18n.appStr
@@ -98,6 +106,7 @@ import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StoriesScreen
 import com.example.ui.state.NearChatViewModel
+import com.example.ui.theme.LocalNearChatColors
 import com.example.ui.theme.NearChatTheme
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
@@ -116,9 +125,9 @@ data class ChatDetailRoute(val conversationId: String)
 
 enum class TopTab {
     CHATS,
-    STORIES,
     RADAR,
     INTERNET,
+    STORIES,
     SETTINGS,
 }
 
@@ -187,6 +196,7 @@ fun NearChatApp(
             var showCreateRoomDialog by remember { mutableStateOf(false) }
             var showCreateInternetRoomDialog by remember { mutableStateOf(false) }
             var showJoinInternetRoomDialog by remember { mutableStateOf(false) }
+            var activeSystemNotice by remember { mutableStateOf<SystemNotice?>(null) }
 
             val initialStartDestination: Any = remember {
                 when {
@@ -238,8 +248,47 @@ fun NearChatApp(
                 viewModel.questUnlockedEvent.collect { borderId ->
                     val spec = com.example.data.preferences.AvatarBordersCatalog.borderById(borderId)
                     val borderName = localizedResources.getString(spec.nameRes)
-                    rootSnackbarHostState.showSnackbar(
-                        localizedResources.getString(R.string.quest_unlocked_banner, borderName)
+                    activeSystemNotice = SystemNotice(
+                        title = localizedResources.getString(R.string.sys_notify_quest_title),
+                        message = localizedResources.getString(R.string.quest_unlocked_banner, borderName),
+                        tone = SystemNoticeTone.REWARD,
+                        actionLabel = localizedResources.getString(R.string.sys_action_view_borders),
+                        onAction = { showFullScreenProfile = true },
+                    )
+                }
+            }
+
+            LaunchedEffect(Unit) {
+                viewModel.systemNoticeEvent.collect { req ->
+                    val actionLabel = when (req.action) {
+                        SystemNoticeAction.OPEN_NEARBY -> localizedResources.getString(R.string.sys_action_open_nearby)
+                        SystemNoticeAction.GRANT_PERMISSIONS -> localizedResources.getString(R.string.sys_action_grant_perms)
+                        SystemNoticeAction.OPEN_SETTINGS -> localizedResources.getString(R.string.sys_action_open_settings)
+                        SystemNoticeAction.VIEW_BORDERS -> localizedResources.getString(R.string.sys_action_view_borders)
+                        SystemNoticeAction.LINK_ACCOUNT -> localizedResources.getString(R.string.sys_action_link_account)
+                        SystemNoticeAction.NONE -> null
+                    }
+                    val onAction: (() -> Unit)? = when (req.action) {
+                        SystemNoticeAction.OPEN_NEARBY -> { { currentTab = TopTab.RADAR } }
+                        SystemNoticeAction.GRANT_PERMISSIONS -> { { currentTab = TopTab.RADAR } }
+                        SystemNoticeAction.OPEN_SETTINGS -> { { currentTab = TopTab.SETTINGS } }
+                        SystemNoticeAction.VIEW_BORDERS -> { { showFullScreenProfile = true } }
+                        SystemNoticeAction.LINK_ACCOUNT -> { { showAddPersonDialog = true } }
+                        SystemNoticeAction.NONE -> null
+                    }
+                    val resolvedTitle = req.title.ifBlank {
+                        when (req.tone) {
+                            SystemNoticeTone.REWARD -> localizedResources.getString(R.string.sys_notify_quest_title)
+                            SystemNoticeTone.ALERT -> localizedResources.getString(R.string.sys_notify_error_title)
+                            SystemNoticeTone.INFO -> localizedResources.getString(R.string.sys_notify_title)
+                        }
+                    }
+                    activeSystemNotice = SystemNotice(
+                        title = resolvedTitle,
+                        message = req.message,
+                        tone = req.tone,
+                        actionLabel = actionLabel,
+                        onAction = onAction,
                     )
                 }
             }
@@ -292,14 +341,18 @@ fun NearChatApp(
                                     context = context,
                                     credentialManager = credentialManager,
                                     onAuthSuccess = {
-                                        scope.launch {
-                                            rootSnackbarHostState.showSnackbar("Signed in successfully")
-                                        }
+                                        activeSystemNotice = SystemNotice(
+                                            title = localizedResources.getString(R.string.sys_notify_account_title),
+                                            message = "Signed in successfully. Your profile is now linked with both Online & Nearby UIDs.",
+                                            tone = SystemNoticeTone.INFO,
+                                        )
                                     },
                                     onAuthError = { err ->
-                                        scope.launch {
-                                            rootSnackbarHostState.showSnackbar(err)
-                                        }
+                                        activeSystemNotice = SystemNotice(
+                                            title = localizedResources.getString(R.string.sys_notify_error_title),
+                                            message = err,
+                                            tone = SystemNoticeTone.ALERT,
+                                        )
                                     },
                                     scope = scope,
                                 )
@@ -337,10 +390,17 @@ fun NearChatApp(
                                 openCreatedConversation = openConversation
                             }
 
+                            val extendedColors = LocalNearChatColors.current
+                            val navDividerColor = if (extendedColors.isGlassTheme) {
+                                extendedColors.glassBorder
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            }
+
                             if (isExpanded) {
                                 Row(modifier = Modifier.fillMaxSize()) {
                                     NavigationRail(
-                                        containerColor = MaterialTheme.colorScheme.surface,
+                                        containerColor = glassBarContainerColor(),
                                         windowInsets = WindowInsets(0, 0, 0, 0),
                                         modifier = Modifier.fillMaxHeight(),
                                     ) {
@@ -371,7 +431,7 @@ fun NearChatApp(
                                             )
                                         }
                                     }
-                                    VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    VerticalDivider(thickness = 1.dp, color = navDividerColor)
 
                                     Box(modifier = Modifier.weight(1f)) {
                                         when (currentTab) {
@@ -389,7 +449,7 @@ fun NearChatApp(
                                                         onOpenProfile = { showFullScreenProfile = true },
                                                         modifier = Modifier.width(360.dp),
                                                     )
-                                                    VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                                    VerticalDivider(thickness = 1.dp, color = navDividerColor)
                                                     val activeId = selectedSplitConversationId
                                                     if (activeId != null) {
                                                         ChatDetailScreen(
@@ -501,34 +561,38 @@ fun NearChatApp(
                                 }
                             } else {
                                 Scaffold(
+                                    containerColor = glassScaffoldContainerColor(),
                                     bottomBar = {
-                                        NavigationBar(
-                                            containerColor = MaterialTheme.colorScheme.surface,
-                                        ) {
-                                            TopTab.entries.forEach { tab ->
-                                                val selected = currentTab == tab
-                                                NavigationBarItem(
-                                                    selected = selected,
-                                                    onClick = { currentTab = tab },
-                                                    icon = {
-                                                        TabIcon(
-                                                            tab = tab,
-                                                            selected = selected,
-                                                            totalUnread = totalUnread,
-                                                            storiesCount = storiesCount,
-                                                            nearbyCount = nearbyCount,
-                                                            internetUnread = internetUnread,
-                                                        )
-                                                    },
-                                                    label = {
-                                                        Text(
-                                                            text = tabLabel(tab),
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                        )
-                                                    },
-                                                    modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}"),
-                                                )
+                                        Column {
+                                            HorizontalDivider(thickness = 1.dp, color = navDividerColor)
+                                            NavigationBar(
+                                                containerColor = glassBarContainerColor(),
+                                            ) {
+                                                TopTab.entries.forEach { tab ->
+                                                    val selected = currentTab == tab
+                                                    NavigationBarItem(
+                                                        selected = selected,
+                                                        onClick = { currentTab = tab },
+                                                        icon = {
+                                                            TabIcon(
+                                                                tab = tab,
+                                                                selected = selected,
+                                                                totalUnread = totalUnread,
+                                                                storiesCount = storiesCount,
+                                                                nearbyCount = nearbyCount,
+                                                                internetUnread = internetUnread,
+                                                            )
+                                                        },
+                                                        label = {
+                                                            Text(
+                                                                text = tabLabel(tab),
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                            )
+                                                        },
+                                                        modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}"),
+                                                    )
+                                                }
                                             }
                                         }
                                     },
@@ -753,7 +817,11 @@ fun NearChatApp(
                                 navigateToConversation(convId)
                             },
                             onError = { err ->
-                                scope.launch { rootSnackbarHostState.showSnackbar(err) }
+                                activeSystemNotice = SystemNotice(
+                                    title = localizedResources.getString(R.string.sys_notify_error_title),
+                                    message = err,
+                                    tone = SystemNoticeTone.ALERT,
+                                )
                             },
                         )
                     },
@@ -783,7 +851,11 @@ fun NearChatApp(
                             invitedPeers = invited,
                             onCreated = navigateToConversation,
                             onError = { err ->
-                                scope.launch { rootSnackbarHostState.showSnackbar(err) }
+                                activeSystemNotice = SystemNotice(
+                                    title = localizedResources.getString(R.string.sys_notify_error_title),
+                                    message = err,
+                                    tone = SystemNoticeTone.ALERT,
+                                )
                             },
                         )
                     },
@@ -799,7 +871,11 @@ fun NearChatApp(
                             roomCode = code,
                             onJoined = navigateToConversation,
                             onError = { err ->
-                                scope.launch { rootSnackbarHostState.showSnackbar(err) }
+                                activeSystemNotice = SystemNotice(
+                                    title = localizedResources.getString(R.string.sys_notify_error_title),
+                                    message = err,
+                                    tone = SystemNoticeTone.ALERT,
+                                )
                             },
                         )
                     },
@@ -977,6 +1053,19 @@ fun NearChatApp(
                         }
                     }
                 }
+            }
+
+            val systemNotice = activeSystemNotice
+            if (systemNotice != null && uiState.banReason.isNullOrBlank()) {
+                SystemNotificationOverlay(
+                    notice = systemNotice,
+                    onDismiss = {
+                        activeSystemNotice = null
+                        if (!uiState.statusMessage.isNullOrBlank()) {
+                            viewModel.dismissStatusMessage()
+                        }
+                    },
+                )
             }
         }
     }

@@ -271,6 +271,49 @@ test("Conversations, VOICE/STICKER messages, and member-only readByUids updates 
       .get()
   );
 
+  // Bob CAN react to Alice's TEXT/VOICE message under his own UID, and remove his own reaction
+  await assertSucceeds(
+    bobDb.collection("conversations").doc(convId).collection("messages").doc("msg_voice_1").update({
+      [`reactions.${BOB_UID}`]: "🔥",
+    })
+  );
+  // Bob CANNOT spoof Alice's reaction
+  await assertFails(
+    bobDb.collection("conversations").doc(convId).collection("messages").doc("msg_voice_1").update({
+      [`reactions.${ALICE_UID}`]: "😂",
+    })
+  );
+  // Alice sends a TEXT message and edits it; Bob CANNOT edit Alice's text message
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc(convId).collection("messages").doc("msg_text_1").set({
+      memberUids: [ALICE_UID, BOB_UID],
+      senderUid: ALICE_UID,
+      senderName: "Alice",
+      senderAvatarColorIndex: 0,
+      senderBorderId: "diamond_prism",
+      type: "TEXT",
+      ciphertextBase64: "b3JpZ2luYWw=",
+      ivBase64: "MTIzNDU2Nzg5MDEy",
+      readByUids: [ALICE_UID],
+      ttlSeconds: 0,
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc(convId).collection("messages").doc("msg_text_1").update({
+      ciphertextBase64: "ZWRpdGVk",
+      ivBase64: "OTg3NjU0MzIxMDEy",
+      editedAtLong: Date.now(),
+    })
+  );
+  await assertFails(
+    bobDb.collection("conversations").doc(convId).collection("messages").doc("msg_text_1").update({
+      ciphertextBase64: "aGlqYWNrZWQ=",
+      ivBase64: "OTg3NjU0MzIxMDEy",
+      editedAtLong: Date.now(),
+    })
+  );
+
   // Bob CANNOT forge Charlie's read receipt
   await assertFails(
     bobDb.collection("conversations").doc(convId).collection("messages").doc("msg_voice_1").update({
@@ -523,7 +566,7 @@ test("Calls, signals, reports, and VIP number_grants enforce strict access contr
     })
   );
 
-  // Call session + signals
+  // Call session + signals (including optional callerAvatarThumbnailBase64)
   await assertSucceeds(
     vipDb.collection("calls").doc("call_1").set({
       callId: "call_1",
@@ -533,7 +576,24 @@ test("Calls, signals, reports, and VIP number_grants enforce strict access contr
       callerName: "Alice",
       callerBorderId: "diamond_prism",
       callerAvatarColorIndex: 0,
+      callerAvatarThumbnailBase64: "AQIDBA==",
       callType: "VIDEO",
+      status: "RINGING",
+      createdAtLong: nowMs,
+      updatedAtLong: nowMs,
+    })
+  );
+  await assertFails(
+    vipDb.collection("calls").doc("call_oversized_avatar").set({
+      callId: "call_oversized_avatar",
+      callerUid: ALICE_UID,
+      calleeUid: BOB_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      callerName: "Alice",
+      callerBorderId: "diamond_prism",
+      callerAvatarColorIndex: 0,
+      callerAvatarThumbnailBase64: "A".repeat(26000),
+      callType: "VOICE",
       status: "RINGING",
       createdAtLong: nowMs,
       updatedAtLong: nowMs,

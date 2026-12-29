@@ -51,6 +51,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.ui.components.GlassBackdrop
+import com.example.ui.components.glassCardColors
+import com.example.ui.components.glassCardElevation
 import com.example.ui.i18n.LocalAppResources
 import com.example.ui.i18n.SupportedLanguages
 import com.example.ui.i18n.appStr
@@ -79,11 +82,13 @@ fun LanguageSelectionScreen(
         LocalAppResources provides previewResources,
         LocalLayoutDirection provides previewDirection,
     ) {
-        Box(
+        GlassBackdrop(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
                 .safeDrawingPadding(),
+        ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center,
         ) {
             Column(
@@ -144,13 +149,8 @@ fun LanguageSelectionScreen(
                         val isSelected = selectedTag == lang.tag
                         Card(
                             shape = RoundedCornerShape(18.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (isSelected) {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                                } else {
-                                    MaterialTheme.colorScheme.surface
-                                },
-                            ),
+                            colors = glassCardColors(isSelected = isSelected),
+                            elevation = glassCardElevation(isSelected = isSelected),
                             border = BorderStroke(
                                 width = if (isSelected) 2.dp else 1.dp,
                                 color = if (isSelected) {
@@ -232,6 +232,7 @@ fun LanguageSelectionScreen(
                     )
                 }
             }
+        }
         }
     }
 }

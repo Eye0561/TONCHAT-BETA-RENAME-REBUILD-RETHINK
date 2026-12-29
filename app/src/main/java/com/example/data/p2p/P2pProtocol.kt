@@ -17,6 +17,8 @@ object PacketType {
     const val CALL_END = "CALL_END"
     const val CALL_MEDIA_FRAME = "CALL_MEDIA_FRAME"
     const val GROUP_META_UPDATE = "GROUP_META_UPDATE"
+    const val MESSAGE_REACT = "MESSAGE_REACT"
+    const val MESSAGE_EDIT = "MESSAGE_EDIT"
 }
 
 @Serializable
@@ -74,6 +76,11 @@ data class P2pPacket(
     val groupBannerBase64: String? = null,
     val clearGroupAvatar: Boolean = false,
     val clearGroupBanner: Boolean = false,
+    val targetMessageId: String? = null,
+    val reactionEmoji: String? = null,
+    val editedAt: Long? = null,
+    val forwardedFromName: String? = null,
+    val memberDirectoryJson: String? = null,
     val hostedRooms: List<HostedRoomInfo> = emptyList(),
     val createdAt: Long = System.currentTimeMillis(),
 )

@@ -96,9 +96,14 @@ import com.example.data.remote.signOutGoogle
 import com.example.ui.components.ChatWallpaperBackground
 import com.example.ui.components.ChatWallpaperPresets
 import com.example.ui.components.ControlSectionDialog
+import com.example.ui.components.GlassBackdrop
 import com.example.ui.components.LanguagePickerDialog
 import com.example.ui.components.PeerAvatar
 import com.example.ui.components.WallpaperPickerDialog
+import com.example.ui.components.glassCardBorder
+import com.example.ui.components.glassCardColors
+import com.example.ui.components.glassCardElevation
+import com.example.ui.components.glassScaffoldContainerColor
 import com.example.ui.i18n.SupportedLanguages
 import com.example.ui.i18n.appStr
 import com.example.ui.theme.AppThemeOptions
@@ -182,11 +187,12 @@ fun SettingsScreen(
             ?: appStr(R.string.settings_wallpaper_default)
     }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-    ) { innerPadding ->
+    GlassBackdrop(modifier = modifier.fillMaxSize()) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = glassScaffoldContainerColor(),
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+        ) { innerPadding ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -233,8 +239,9 @@ fun SettingsScreen(
             item {
                 Card(
                     shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    colors = glassCardColors(),
+                    border = glassCardBorder(),
+                    elevation = glassCardElevation(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("theme_color_card"),
@@ -401,7 +408,9 @@ fun SettingsScreen(
             item {
                 Card(
                     shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    colors = glassCardColors(),
+                    border = glassCardBorder(),
+                    elevation = glassCardElevation(),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
@@ -538,7 +547,9 @@ fun SettingsScreen(
             item {
                 Card(
                     shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    colors = glassCardColors(),
+                    border = glassCardBorder(),
+                    elevation = glassCardElevation(),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
@@ -733,6 +744,23 @@ fun SettingsScreen(
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                 )
+                                if (currentUser != null && profile.userNumber.isNotBlank()) {
+                                    Text(
+                                        text = appStr(R.string.dual_uid_online_label, profile.userNumber),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.testTag("settings_online_uid_text"),
+                                    )
+                                }
+                                if (currentUser != null && profile.nearbyShortUid.isNotBlank()) {
+                                    Text(
+                                        text = appStr(R.string.dual_uid_nearby_label, profile.nearbyShortUid),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.testTag("settings_nearby_uid_text"),
+                                    )
+                                }
                                 Text(
                                     text = appStr(R.string.profile_peer_id, profile.peerUuid.take(18)),
                                     style = MaterialTheme.typography.labelSmall,
@@ -779,9 +807,8 @@ fun SettingsScreen(
                 item {
                     Card(
                         shape = RoundedCornerShape(22.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                        ),
+                        colors = glassCardColors(accent = true),
+                        border = glassCardBorder(isSelected = true),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("admin_control_center_card"),
@@ -839,9 +866,8 @@ fun SettingsScreen(
             item {
                 Card(
                     shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.52f),
-                    ),
+                    colors = glassCardColors(isSelected = true),
+                    border = glassCardBorder(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("profile_credits_card"),
@@ -883,6 +909,7 @@ fun SettingsScreen(
                     }
                 }
             }
+        }
         }
     }
 

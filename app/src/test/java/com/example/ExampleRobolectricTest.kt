@@ -76,7 +76,7 @@ class ExampleRobolectricTest {
     @Test
     fun `read string from context`() {
         val appName = context.getString(R.string.app_name)
-        assertEquals("NearChat", appName)
+        assertEquals("NearChat EVO", appName)
     }
 
     @Test
@@ -187,6 +187,63 @@ class ExampleRobolectricTest {
         val activeStories = dao.observeActiveStories(now).first()
         assertEquals(1, activeStories.size)
         assertEquals("story_active", activeStories.first().id)
+    }
+
+    @Test
+    fun `room v7 dao persists reactions edits forwarding and unified offline queue`() = runBlocking {
+        val dao = db.nearChatDao()
+        val now = 1_900_000_000_000L
+
+        dao.upsertConversation(
+            ConversationEntity(
+                conversationId = "conv_q",
+                type = ConversationType.DIRECT,
+                transportMode = TransportMode.NEARBY,
+                title = "Maya",
+                peerUuid = "peer_maya",
+                lastMessagePreview = "Queued",
+                lastMessageAt = now,
+            )
+        )
+        dao.upsertMessage(
+            MessageEntity(
+                messageId = "msg_q_text",
+                conversationId = "conv_q",
+                senderPeerUuid = "me",
+                senderName = "Me",
+                isFromMe = true,
+                type = MessageType.TEXT,
+                body = "Original body",
+                status = MessageStatus.SENDING,
+                forwardedFromName = "Noah",
+                createdAt = now,
+            )
+        )
+        dao.upsertMessage(
+            MessageEntity(
+                messageId = "msg_q_sys",
+                conversationId = "conv_q",
+                senderPeerUuid = "system",
+                senderName = "System",
+                isFromMe = true,
+                type = MessageType.SYSTEM,
+                body = "Room created",
+                status = MessageStatus.SENDING,
+                createdAt = now + 100L,
+            )
+        )
+
+        val retryable = dao.getRetryableOutgoingMessages("conv_q")
+        assertEquals(1, retryable.size)
+        assertEquals("msg_q_text", retryable.first().messageId)
+        assertEquals("Noah", retryable.first().forwardedFromName)
+
+        dao.updateMessageReactions("msg_q_text", """{"u1":"🔥"}""")
+        dao.updateMessageBodyAndEditedAt("msg_q_text", "Edited body", now + 5_000L)
+        val updated = dao.getMessageById("msg_q_text")
+        assertEquals("""{"u1":"🔥"}""", updated?.reactionsJson)
+        assertEquals("Edited body", updated?.body)
+        assertEquals(now + 5_000L, updated?.editedAt)
     }
 
     @Test
@@ -352,10 +409,12 @@ class ExampleRobolectricTest {
         }
 
         composeTestRule.waitForIdle()
-        assertEquals(7, AppThemeOptions.size)
+        assertEquals(9, AppThemeOptions.size)
         composeTestRule.onNodeWithTag("header_profile_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("settings_wallpaper_button").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("theme_option_cobalt").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("theme_option_liquid_glass").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("theme_option_frosted_glass").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("theme_option_amoled").performScrollTo().assertIsDisplayed()
     }
 

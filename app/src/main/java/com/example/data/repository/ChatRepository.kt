@@ -47,6 +47,9 @@ import com.example.data.remote.authStateFlow
 import com.example.media.CallMediaEngine
 import com.example.media.VoiceAudioController
 import com.example.notifications.NearChatNotificationManager
+import com.example.ui.components.SystemNoticeAction
+import com.example.ui.components.SystemNoticeRequest
+import com.example.ui.components.SystemNoticeTone
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseUser
@@ -107,6 +110,7 @@ class ChatRepository(
         val peerName: String = "",
         val peerBorderId: String = BorderIds.CLASSIC,
         val peerColorIndex: Int = 0,
+        val peerAvatarBase64: String? = null,
         val callType: String = "VOICE",
         val status: CallSessionStatus = CallSessionStatus.IDLE,
         val transportMode: String = TransportMode.NEARBY,
@@ -136,6 +140,25 @@ class ChatRepository(
 
     private val _questUnlockedEvent = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val questUnlockedEvent: SharedFlow<String> = _questUnlockedEvent.asSharedFlow()
+
+    private val _systemNoticeEvent = MutableSharedFlow<SystemNoticeRequest>(extraBufferCapacity = 8)
+    val systemNoticeEvent: SharedFlow<SystemNoticeRequest> = _systemNoticeEvent.asSharedFlow()
+
+    fun emitSystemNotice(
+        title: String = "",
+        message: String,
+        tone: SystemNoticeTone = SystemNoticeTone.INFO,
+        action: SystemNoticeAction = SystemNoticeAction.NONE,
+    ) {
+        _systemNoticeEvent.tryEmit(
+            SystemNoticeRequest(
+                title = title,
+                message = message,
+                tone = tone,
+                action = action,
+            )
+        )
+    }
 
     private val _activeCallState = MutableStateFlow<ActiveCallState?>(null)
     val activeCallState: StateFlow<ActiveCallState?> = _activeCallState.asStateFlow()
@@ -393,6 +416,21 @@ class ChatRepository(
         val now = System.currentTimeMillis()
         val roomKey = crypto.generateRoomKey()
         val roomKeyB64 = crypto.roomKeyToBase64(roomKey)
+        val profile = profileStore.profileFlow.first()
+        val initialRolesJson = json.encodeToString(mapOf(profile.peerUuid to "OWNER"))
+        val initialMembersJson = json.encodeToString(
+            listOf(
+                GroupMemberSnapshot(
+                    id = profile.peerUuid,
+                    name = profile.nickname.ifBlank { "Me" },
+                    userNumber = profile.userNumber,
+                    colorIndex = profile.avatarColorIndex,
+                    borderId = BorderIds.sanitize(profile.avatarBorderId),
+                    avatarThumbnailBase64 = recompressBase64ForP2p(profile.avatarThumbnailBase64, maxDim = 96, maxRawBytes = 4_000),
+                    badges = profile.earnedBadgeIds.toList(),
+                )
+            )
+        )
 
         dao.upsertConversation(
             ConversationEntity(
@@ -407,17 +445,19 @@ class ChatRepository(
                 ephemeralTtlSeconds = ephemeralTtlSeconds,
                 lastMessagePreview = "Room created · Code $roomCode",
                 lastMessageAt = now,
+                memberRolesJson = initialRolesJson,
+                memberDirectoryJson = initialMembersJson,
             )
         )
         dao.upsertMessage(
             MessageEntity(
                 messageId = UUID.randomUUID().toString(),
                 conversationId = conversationId,
-                senderPeerUuid = userProfile.value.peerUuid,
+                senderPeerUuid = profile.peerUuid,
                 senderName = "System",
                 isFromMe = false,
                 type = MessageType.SYSTEM,
-                body = "Encrypted local room created. Nearby connected peers can join with code $roomCode.",
+                body = "Private local room created. Nearby connected peers can join with code $roomCode.",
                 encrypted = true,
                 createdAt = now,
             )
@@ -432,7 +472,22 @@ class ChatRepository(
         val now = System.currentTimeMillis()
         val existing = dao.getConversation(conversationId)
         val myPub = crypto.getOrCreateIdentityPublicKeyBase64()
+        val profile = profileStore.profileFlow.first()
+        val compactAvatar = recompressBase64ForP2p(profile.avatarThumbnailBase64, maxDim = 96, maxRawBytes = 4_000)
         if (existing == null) {
+            val initialDir = json.encodeToString(
+                listOf(
+                    GroupMemberSnapshot(
+                        id = profile.peerUuid,
+                        name = profile.nickname.ifBlank { "Me" },
+                        userNumber = profile.userNumber,
+                        colorIndex = profile.avatarColorIndex,
+                        borderId = BorderIds.sanitize(profile.avatarBorderId),
+                        avatarThumbnailBase64 = compactAvatar,
+                        badges = profile.earnedBadgeIds.toList(),
+                    )
+                )
+            )
             dao.upsertConversation(
                 ConversationEntity(
                     conversationId = conversationId,
@@ -445,13 +500,14 @@ class ChatRepository(
                     ephemeralTtlSeconds = room.ephemeralTtlSeconds,
                     lastMessagePreview = "Joined ${room.title}",
                     lastMessageAt = now,
+                    memberDirectoryJson = initialDir,
                 )
             )
             dao.upsertMessage(
                 MessageEntity(
                     messageId = UUID.randomUUID().toString(),
                     conversationId = conversationId,
-                    senderPeerUuid = userProfile.value.peerUuid,
+                    senderPeerUuid = profile.peerUuid,
                     senderName = "System",
                     isFromMe = false,
                     type = MessageType.SYSTEM,
@@ -460,7 +516,6 @@ class ChatRepository(
                 )
             )
         }
-        val profile = profileStore.profileFlow.first()
         val packet = P2pPacket(
             packetType = PacketType.ROOM_JOIN,
             messageId = UUID.randomUUID().toString(),
@@ -470,7 +525,9 @@ class ChatRepository(
             senderAvatarEmoji = "",
             senderAvatarColorIndex = profile.avatarColorIndex,
             senderBorderId = BorderIds.sanitize(profile.avatarBorderId),
+            senderAvatarBase64 = compactAvatar,
             senderPublicKeyBase64 = myPub,
+            senderBadges = profile.earnedBadgeIds.toList(),
             conversationType = ConversationType.GROUP_ROOM,
             roomCode = room.roomCode,
             roomTitle = room.title,
@@ -478,7 +535,10 @@ class ChatRepository(
             createdAt = now,
         )
         recordSeenMessage(packet.messageId)
-        mesh.sendPacketBytes(mesh.connectedSessions.value.keys.toList(), packet)
+        val sent = mesh.sendPacketBytes(mesh.connectedSessions.value.keys.toList(), packet)
+        if (!sent) {
+            mesh.sendPacketBytes(mesh.connectedSessions.value.keys.toList(), packet.copy(senderAvatarBase64 = null))
+        }
         recordQuest(roomsJoinedOrCreated = 1)
         conversationId
     }
@@ -661,20 +721,18 @@ class ChatRepository(
         trimmed: String,
     ) {
         if (_banReason.value != null) {
-            _relayStatusMessage.value = "Account suspended: ${_banReason.value}"
+            emitSystemNotice(message = "Account suspended: ${_banReason.value}", tone = SystemNoticeTone.ALERT)
             return
         }
-        val myUid = relay.currentUserUid() ?: run {
-            _relayStatusMessage.value = "Sign in with Google on the Internet tab to send messages."
-            return
-        }
+        val myUid = relay.currentUserUid()
+        val senderId = myUid ?: profile.peerUuid
         val relayDoc = relayConversationsById[conversation.conversationId]
-        val memberUids = relayDoc?.memberUids
-            ?: listOfNotNull(myUid, conversation.peerUuid).distinct()
-        val aesKey = resolveInternetAesKey(conversation, relayDoc, myUid) ?: run {
-            _relayStatusMessage.value = "Waiting for peer's encryption key to finish syncing."
-            return
+        val memberUids = if (myUid != null) {
+            relayDoc?.memberUids ?: listOfNotNull(myUid, conversation.peerUuid).distinct()
+        } else {
+            emptyList()
         }
+        val aesKey = if (myUid != null) resolveInternetAesKey(conversation, relayDoc, myUid) else null
 
         val now = System.currentTimeMillis()
         val msgId = UUID.randomUUID().toString()
@@ -684,7 +742,7 @@ class ChatRepository(
         val localEntity = MessageEntity(
             messageId = msgId,
             conversationId = conversation.conversationId,
-            senderPeerUuid = myUid,
+            senderPeerUuid = senderId,
             senderName = profile.nickname.ifBlank { "Me" },
             senderAvatarEmoji = "",
             senderAvatarColorIndex = profile.avatarColorIndex,
@@ -702,6 +760,11 @@ class ChatRepository(
         dao.upsertMessage(localEntity)
         dao.updateConversationPreview(conversation.conversationId, trimmed, now, incrementUnread = false)
 
+        if (myUid == null || aesKey == null) {
+            _relayStatusMessage.value = "Queued · will send when connected."
+            return
+        }
+
         val result = relay.sendEncryptedMessage(
             conversationId = conversation.conversationId,
             messageId = msgId,
@@ -716,8 +779,8 @@ class ChatRepository(
             dao.updateTransferState(msgId, 1f, MessageStatus.DELIVERED)
             recordQuest(encryptedMessagesSent = 1)
         } else {
-            dao.updateTransferState(msgId, 0f, MessageStatus.FAILED)
-            _relayStatusMessage.value = result.exceptionOrNull()?.localizedMessage ?: "Failed to send message."
+            dao.updateTransferState(msgId, 0f, MessageStatus.SENDING)
+            _relayStatusMessage.value = "Queued · will send when connected."
         }
     }
 
@@ -773,8 +836,8 @@ class ChatRepository(
             attachmentName = copied.displayName,
             attachmentMimeType = copied.mimeType,
             attachmentSizeBytes = copied.file.length(),
-            transferProgress = if (targets.isNotEmpty()) 0.05f else 1f,
-            status = if (targets.isNotEmpty()) MessageStatus.SENDING else MessageStatus.FAILED,
+            transferProgress = if (targets.isNotEmpty()) 0.05f else 0f,
+            status = MessageStatus.SENDING,
             encrypted = encryptedFile != null && encryptedTitle != null,
             ttlSeconds = ttl,
             expiresAt = expiresAt,
@@ -786,16 +849,20 @@ class ChatRepository(
 
         if (targets.isNotEmpty()) {
             val fileToSend = encryptedFile ?: copied.file
+            val compactAvatar = recompressBase64ForP2p(profile.avatarThumbnailBase64, maxDim = 96, maxRawBytes = 4_000)
             val payloadId = mesh.sendFilePayload(targets, fileToSend) { pid ->
                 P2pPacket(
                     packetType = PacketType.MEDIA_HEADER,
                     messageId = msgId,
                     senderPeerUuid = profile.peerUuid,
+                    senderUserNumber = profile.userNumber.ifBlank { null },
                     senderNickname = profile.nickname.ifBlank { "NearChat User" },
                     senderAvatarEmoji = "",
                     senderAvatarColorIndex = profile.avatarColorIndex,
                     senderBorderId = BorderIds.sanitize(profile.avatarBorderId),
+                    senderAvatarBase64 = compactAvatar,
                     senderPublicKeyBase64 = myPub,
+                    senderBadges = profile.earnedBadgeIds.toList(),
                     conversationType = conversation.type,
                     roomCode = conversation.roomCode,
                     roomTitle = if (conversation.type == ConversationType.GROUP_ROOM) conversation.title else null,
@@ -826,6 +893,8 @@ class ChatRepository(
                 documentsSent = if (!isImage) 1 else 0,
                 encryptedMessagesSent = 1,
             )
+        } else {
+            _relayStatusMessage.value = "Queued · will send when connected."
         }
     }
 
@@ -835,20 +904,11 @@ class ChatRepository(
         copied: CopiedMedia,
         isImage: Boolean,
     ) {
-        val myUid = relay.currentUserUid() ?: run {
-            _relayStatusMessage.value = "Sign in with Google on the Internet tab to send attachments."
+        if (_banReason.value != null) {
             copied.file.delete()
+            emitSystemNotice(message = "Account suspended: ${_banReason.value}", tone = SystemNoticeTone.ALERT)
             return
         }
-        val relayDoc = relayConversationsById[conversation.conversationId]
-        val memberUids = relayDoc?.memberUids
-            ?: listOfNotNull(myUid, conversation.peerUuid).distinct()
-        val aesKey = resolveInternetAesKey(conversation, relayDoc, myUid) ?: run {
-            _relayStatusMessage.value = "Waiting for peer's encryption key before sending media."
-            copied.file.delete()
-            return
-        }
-
         val mediaBytes = if (isImage) {
             compressImageForRelay(copied.file) ?: copied.file.readBytes()
         } else {
@@ -856,12 +916,20 @@ class ChatRepository(
         }
         if (mediaBytes.size > InternetRelayRepository.MAX_RELAY_MEDIA_RAW_BYTES) {
             copied.file.delete()
-            _relayStatusMessage.value = "Internet Relay supports attachments up to 600 KB. Use Nearby P2P for large files."
+            _relayStatusMessage.value = "Online relay supports attachments up to 600 KB. Use Nearby for large files."
             return
         }
         if (isImage) {
             runCatching { copied.file.writeBytes(mediaBytes) }
         }
+
+        val myUid = relay.currentUserUid()
+        val senderId = myUid ?: profile.peerUuid
+        val relayDoc = relayConversationsById[conversation.conversationId]
+        val memberUids = if (myUid != null) {
+            relayDoc?.memberUids ?: listOfNotNull(myUid, conversation.peerUuid).distinct()
+        } else emptyList()
+        val aesKey = if (myUid != null) resolveInternetAesKey(conversation, relayDoc, myUid) else null
 
         val now = System.currentTimeMillis()
         val msgId = UUID.randomUUID().toString()
@@ -873,7 +941,7 @@ class ChatRepository(
         val entity = MessageEntity(
             messageId = msgId,
             conversationId = conversation.conversationId,
-            senderPeerUuid = myUid,
+            senderPeerUuid = senderId,
             senderName = profile.nickname.ifBlank { "Me" },
             senderAvatarEmoji = "",
             senderAvatarColorIndex = profile.avatarColorIndex,
@@ -885,7 +953,7 @@ class ChatRepository(
             attachmentName = copied.displayName,
             attachmentMimeType = copied.mimeType,
             attachmentSizeBytes = copied.file.length(),
-            transferProgress = 0.25f,
+            transferProgress = if (myUid != null && aesKey != null) 0.25f else 0f,
             status = MessageStatus.SENDING,
             encrypted = true,
             ttlSeconds = ttl,
@@ -895,6 +963,11 @@ class ChatRepository(
         recordSeenMessage(msgId)
         dao.upsertMessage(entity)
         dao.updateConversationPreview(conversation.conversationId, preview, now, incrementUnread = false)
+
+        if (myUid == null || aesKey == null) {
+            _relayStatusMessage.value = "Queued · will send when connected."
+            return
+        }
 
         val result = relay.sendEncryptedMessage(
             conversationId = conversation.conversationId,
@@ -919,8 +992,8 @@ class ChatRepository(
                 encryptedMessagesSent = 1,
             )
         } else {
-            dao.updateTransferState(msgId, 0f, MessageStatus.FAILED)
-            _relayStatusMessage.value = result.exceptionOrNull()?.localizedMessage ?: "Attachment failed to send."
+            dao.updateTransferState(msgId, 0f, MessageStatus.SENDING)
+            _relayStatusMessage.value = "Queued · will send when connected."
         }
     }
 
@@ -941,16 +1014,9 @@ class ChatRepository(
         val preview = "🎤 Voice note"
 
         if (conversation.transportMode == TransportMode.INTERNET) {
-            val myUid = relay.currentUserUid() ?: run {
-                _relayStatusMessage.value = "Sign in with Google on the Internet tab to send voice notes."
+            if (_banReason.value != null) {
                 localFile.delete()
-                return@withContext
-            }
-            val relayDoc = relayConversationsById[conversationId]
-            val memberUids = relayDoc?.memberUids ?: listOfNotNull(myUid, conversation.peerUuid).distinct()
-            val aesKey = resolveInternetAesKey(conversation, relayDoc, myUid) ?: run {
-                _relayStatusMessage.value = "Waiting for peer's encryption key."
-                localFile.delete()
+                emitSystemNotice(message = "Account suspended: ${_banReason.value}", tone = SystemNoticeTone.ALERT)
                 return@withContext
             }
             val audioBytes = localFile.readBytes()
@@ -959,11 +1025,18 @@ class ChatRepository(
                 _relayStatusMessage.value = "Voice note exceeds 600 KB relay limit."
                 return@withContext
             }
+            val myUid = relay.currentUserUid()
+            val senderId = myUid ?: profile.peerUuid
+            val relayDoc = relayConversationsById[conversationId]
+            val memberUids = if (myUid != null) {
+                relayDoc?.memberUids ?: listOfNotNull(myUid, conversation.peerUuid).distinct()
+            } else emptyList()
+            val aesKey = if (myUid != null) resolveInternetAesKey(conversation, relayDoc, myUid) else null
 
             val entity = MessageEntity(
                 messageId = msgId,
                 conversationId = conversationId,
-                senderPeerUuid = myUid,
+                senderPeerUuid = senderId,
                 senderName = profile.nickname.ifBlank { "Me" },
                 senderAvatarColorIndex = profile.avatarColorIndex,
                 senderBorderId = BorderIds.sanitize(profile.avatarBorderId),
@@ -975,7 +1048,7 @@ class ChatRepository(
                 attachmentMimeType = "audio/mp4",
                 attachmentSizeBytes = localFile.length(),
                 durationMs = durationMs,
-                transferProgress = 0.2f,
+                transferProgress = if (myUid != null && aesKey != null) 0.2f else 0f,
                 status = MessageStatus.SENDING,
                 encrypted = true,
                 ttlSeconds = ttl,
@@ -985,6 +1058,11 @@ class ChatRepository(
             recordSeenMessage(msgId)
             dao.upsertMessage(entity)
             dao.updateConversationPreview(conversationId, preview, now, incrementUnread = false)
+
+            if (myUid == null || aesKey == null) {
+                _relayStatusMessage.value = "Queued · will send when connected."
+                return@withContext
+            }
 
             val res = relay.sendEncryptedMessage(
                 conversationId = conversationId,
@@ -1007,8 +1085,8 @@ class ChatRepository(
                 dao.updateTransferState(msgId, 1f, MessageStatus.DELIVERED)
                 recordQuest(voiceSent = 1, encryptedMessagesSent = 1)
             } else {
-                dao.updateTransferState(msgId, 0f, MessageStatus.FAILED)
-                _relayStatusMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Voice note failed."
+                dao.updateTransferState(msgId, 0f, MessageStatus.SENDING)
+                _relayStatusMessage.value = "Queued · will send when connected."
             }
             return@withContext
         }
@@ -1042,8 +1120,8 @@ class ChatRepository(
             attachmentMimeType = "audio/mp4",
             attachmentSizeBytes = localFile.length(),
             durationMs = durationMs,
-            transferProgress = if (targets.isNotEmpty()) 0.05f else 1f,
-            status = if (targets.isNotEmpty()) MessageStatus.SENDING else MessageStatus.FAILED,
+            transferProgress = if (targets.isNotEmpty()) 0.05f else 0f,
+            status = MessageStatus.SENDING,
             encrypted = encryptedFile != null && encryptedTitle != null,
             ttlSeconds = ttl,
             expiresAt = expiresAt,
@@ -1055,15 +1133,19 @@ class ChatRepository(
 
         if (targets.isNotEmpty()) {
             val fileToSend = encryptedFile ?: localFile
+            val compactAvatar = recompressBase64ForP2p(profile.avatarThumbnailBase64, maxDim = 96, maxRawBytes = 4_000)
             val payloadId = mesh.sendFilePayload(targets, fileToSend) { pid ->
                 P2pPacket(
                     packetType = PacketType.MEDIA_HEADER,
                     messageId = msgId,
                     senderPeerUuid = profile.peerUuid,
+                    senderUserNumber = profile.userNumber.ifBlank { null },
                     senderNickname = profile.nickname.ifBlank { "NearChat User" },
                     senderAvatarColorIndex = profile.avatarColorIndex,
                     senderBorderId = BorderIds.sanitize(profile.avatarBorderId),
+                    senderAvatarBase64 = compactAvatar,
                     senderPublicKeyBase64 = myPub,
+                    senderBadges = profile.earnedBadgeIds.toList(),
                     conversationType = conversation.type,
                     roomCode = conversation.roomCode,
                     roomTitle = if (conversation.type == ConversationType.GROUP_ROOM) conversation.title else null,
@@ -1092,6 +1174,8 @@ class ChatRepository(
                 )
             }
             recordQuest(voiceSent = 1, encryptedMessagesSent = 1)
+        } else {
+            _relayStatusMessage.value = "Queued · will send when connected."
         }
     }
 
@@ -1105,16 +1189,20 @@ class ChatRepository(
         val preview = "✨ Sticker"
 
         if (conversation.transportMode == TransportMode.INTERNET) {
-            val myUid = relay.currentUserUid() ?: return@withContext
+            if (_banReason.value != null) return@withContext
+            val myUid = relay.currentUserUid()
+            val senderId = myUid ?: profile.peerUuid
             val relayDoc = relayConversationsById[conversationId]
-            val memberUids = relayDoc?.memberUids ?: listOfNotNull(myUid, conversation.peerUuid).distinct()
-            val aesKey = resolveInternetAesKey(conversation, relayDoc, myUid) ?: return@withContext
+            val memberUids = if (myUid != null) {
+                relayDoc?.memberUids ?: listOfNotNull(myUid, conversation.peerUuid).distinct()
+            } else emptyList()
+            val aesKey = if (myUid != null) resolveInternetAesKey(conversation, relayDoc, myUid) else null
 
             dao.upsertMessage(
                 MessageEntity(
                     messageId = msgId,
                     conversationId = conversationId,
-                    senderPeerUuid = myUid,
+                    senderPeerUuid = senderId,
                     senderName = profile.nickname.ifBlank { "Me" },
                     senderAvatarColorIndex = profile.avatarColorIndex,
                     senderBorderId = BorderIds.sanitize(profile.avatarBorderId),
@@ -1131,6 +1219,11 @@ class ChatRepository(
             recordSeenMessage(msgId)
             dao.updateConversationPreview(conversationId, preview, now, incrementUnread = false)
 
+            if (myUid == null || aesKey == null) {
+                _relayStatusMessage.value = "Queued · will send when connected."
+                return@withContext
+            }
+
             val res = relay.sendEncryptedMessage(
                 conversationId = conversationId,
                 messageId = msgId,
@@ -1145,7 +1238,7 @@ class ChatRepository(
                 dao.updateTransferState(msgId, 1f, MessageStatus.DELIVERED)
                 recordQuest(encryptedMessagesSent = 1)
             } else {
-                dao.updateTransferState(msgId, 0f, MessageStatus.FAILED)
+                dao.updateTransferState(msgId, 0f, MessageStatus.SENDING)
             }
             return@withContext
         }
@@ -1208,7 +1301,7 @@ class ChatRepository(
             }
             recordQuest(encryptedMessagesSent = 1)
         } else {
-            _relayStatusMessage.value = "Queued · will send automatically when connected."
+            _relayStatusMessage.value = "Queued · will send when connected."
         }
     }
 
@@ -1229,21 +1322,28 @@ class ChatRepository(
         val preview = "✨ Sticker"
 
         if (conversation.transportMode == TransportMode.INTERNET) {
-            val myUid = relay.currentUserUid() ?: return@withContext
-            val relayDoc = relayConversationsById[conversationId]
-            val memberUids = relayDoc?.memberUids ?: listOfNotNull(myUid, conversation.peerUuid).distinct()
-            val aesKey = resolveInternetAesKey(conversation, relayDoc, myUid) ?: return@withContext
+            if (_banReason.value != null) {
+                localFile.delete()
+                return@withContext
+            }
             val pngBytes = localFile.readBytes()
             if (pngBytes.size > InternetRelayRepository.MAX_RELAY_MEDIA_RAW_BYTES) {
                 localFile.delete()
                 return@withContext
             }
+            val myUid = relay.currentUserUid()
+            val senderId = myUid ?: profile.peerUuid
+            val relayDoc = relayConversationsById[conversationId]
+            val memberUids = if (myUid != null) {
+                relayDoc?.memberUids ?: listOfNotNull(myUid, conversation.peerUuid).distinct()
+            } else emptyList()
+            val aesKey = if (myUid != null) resolveInternetAesKey(conversation, relayDoc, myUid) else null
 
             dao.upsertMessage(
                 MessageEntity(
                     messageId = msgId,
                     conversationId = conversationId,
-                    senderPeerUuid = myUid,
+                    senderPeerUuid = senderId,
                     senderName = profile.nickname.ifBlank { "Me" },
                     senderAvatarColorIndex = profile.avatarColorIndex,
                     senderBorderId = BorderIds.sanitize(profile.avatarBorderId),
@@ -1255,7 +1355,7 @@ class ChatRepository(
                     attachmentMimeType = "image/png",
                     attachmentSizeBytes = localFile.length(),
                     stickerLabel = stickerItem.label.ifBlank { null },
-                    transferProgress = 0.25f,
+                    transferProgress = if (myUid != null && aesKey != null) 0.25f else 0f,
                     status = MessageStatus.SENDING,
                     encrypted = true,
                     ttlSeconds = ttl,
@@ -1265,6 +1365,11 @@ class ChatRepository(
             )
             recordSeenMessage(msgId)
             dao.updateConversationPreview(conversationId, preview, now, incrementUnread = false)
+
+            if (myUid == null || aesKey == null) {
+                _relayStatusMessage.value = "Queued · will send when connected."
+                return@withContext
+            }
 
             val res = relay.sendEncryptedMessage(
                 conversationId = conversationId,
@@ -1287,7 +1392,7 @@ class ChatRepository(
                 dao.updateTransferState(msgId, 1f, MessageStatus.DELIVERED)
                 recordQuest(encryptedMessagesSent = 1)
             } else {
-                dao.updateTransferState(msgId, 0f, MessageStatus.FAILED)
+                dao.updateTransferState(msgId, 0f, MessageStatus.SENDING)
             }
             return@withContext
         }
@@ -1321,8 +1426,8 @@ class ChatRepository(
                 attachmentMimeType = "image/png",
                 attachmentSizeBytes = localFile.length(),
                 stickerLabel = stickerItem.label.ifBlank { null },
-                transferProgress = if (targets.isNotEmpty()) 0.05f else 1f,
-                status = if (targets.isNotEmpty()) MessageStatus.SENDING else MessageStatus.FAILED,
+                transferProgress = if (targets.isNotEmpty()) 0.05f else 0f,
+                status = MessageStatus.SENDING,
                 encrypted = encryptedFile != null && encryptedTitle != null,
                 ttlSeconds = ttl,
                 expiresAt = expiresAt,
@@ -1334,15 +1439,19 @@ class ChatRepository(
 
         if (targets.isNotEmpty()) {
             val fileToSend = encryptedFile ?: localFile
+            val compactAvatar = recompressBase64ForP2p(profile.avatarThumbnailBase64, maxDim = 96, maxRawBytes = 4_000)
             val payloadId = mesh.sendFilePayload(targets, fileToSend) { pid ->
                 P2pPacket(
                     packetType = PacketType.MEDIA_HEADER,
                     messageId = msgId,
                     senderPeerUuid = profile.peerUuid,
+                    senderUserNumber = profile.userNumber.ifBlank { null },
                     senderNickname = profile.nickname.ifBlank { "NearChat User" },
                     senderAvatarColorIndex = profile.avatarColorIndex,
                     senderBorderId = BorderIds.sanitize(profile.avatarBorderId),
+                    senderAvatarBase64 = compactAvatar,
                     senderPublicKeyBase64 = myPub,
+                    senderBadges = profile.earnedBadgeIds.toList(),
                     conversationType = conversation.type,
                     roomCode = conversation.roomCode,
                     roomTitle = if (conversation.type == ConversationType.GROUP_ROOM) conversation.title else null,
@@ -1371,7 +1480,341 @@ class ChatRepository(
                 )
             }
             recordQuest(encryptedMessagesSent = 1)
+        } else {
+            _relayStatusMessage.value = "Queued · will send when connected."
         }
+    }
+
+    suspend fun toggleMessageReaction(messageId: String, emoji: String) = withContext(Dispatchers.IO) {
+        val msg = dao.getMessageById(messageId) ?: return@withContext
+        val conv = dao.getConversation(msg.conversationId) ?: return@withContext
+        val profile = profileStore.profileFlow.first()
+        val myKey = if (conv.transportMode == TransportMode.INTERNET) {
+            relay.currentUserUid() ?: return@withContext
+        } else {
+            profile.peerUuid
+        }
+        val currentMap = if (msg.reactionsJson.isNotBlank()) {
+            runCatching { json.decodeFromString<Map<String, String>>(msg.reactionsJson) }
+                .getOrDefault(emptyMap())
+                .toMutableMap()
+        } else mutableMapOf()
+        val cleanEmoji = emoji.trim().take(8)
+        val nextEmoji: String?
+        if (currentMap[myKey] == cleanEmoji) {
+            currentMap.remove(myKey)
+            nextEmoji = null
+        } else {
+            currentMap[myKey] = cleanEmoji
+            nextEmoji = cleanEmoji
+        }
+        val nextJson = if (currentMap.isEmpty()) "" else json.encodeToString(currentMap)
+        dao.updateMessageReactions(messageId, nextJson)
+
+        if (conv.transportMode == TransportMode.INTERNET) {
+            relay.reactToMessage(conv.conversationId, messageId, nextEmoji)
+        } else {
+            val targets = resolveTargetEndpoints(conv)
+            if (targets.isNotEmpty()) {
+                val pkt = P2pPacket(
+                    packetType = PacketType.MESSAGE_REACT,
+                    messageId = UUID.randomUUID().toString(),
+                    senderPeerUuid = profile.peerUuid,
+                    senderNickname = profile.nickname.ifBlank { "NearChat User" },
+                    conversationType = conv.type,
+                    roomCode = conv.roomCode,
+                    targetMessageId = messageId,
+                    reactionEmoji = nextEmoji ?: "",
+                )
+                recordSeenMessage(pkt.messageId)
+                mesh.sendPacketBytes(targets, pkt)
+            }
+        }
+    }
+
+    suspend fun editTextMessage(messageId: String, newBody: String) = withContext(Dispatchers.IO) {
+        val trimmed = newBody.trim()
+        if (trimmed.isEmpty()) return@withContext
+        val msg = dao.getMessageById(messageId) ?: return@withContext
+        if (!msg.isFromMe || msg.type != MessageType.TEXT || msg.body == trimmed) return@withContext
+        val conv = dao.getConversation(msg.conversationId) ?: return@withContext
+        val profile = profileStore.profileFlow.first()
+        val now = System.currentTimeMillis()
+
+        dao.updateMessageBodyAndEditedAt(messageId, trimmed, now)
+        val latest = dao.getLatestMessage(conv.conversationId)
+        if (latest?.messageId == messageId) {
+            dao.updateConversationPreview(conv.conversationId, trimmed, latest.createdAt, incrementUnread = false)
+        }
+
+        if (conv.transportMode == TransportMode.INTERNET) {
+            val myUid = relay.currentUserUid() ?: return@withContext
+            val relayDoc = relayConversationsById[conv.conversationId]
+            val aesKey = resolveInternetAesKey(conv, relayDoc, myUid) ?: return@withContext
+            relay.editEncryptedMessage(
+                conversationId = conv.conversationId,
+                messageId = messageId,
+                aesKey = aesKey,
+                newContent = EncryptedMessageContent(
+                    body = trimmed,
+                    forwardedFromName = msg.forwardedFromName,
+                ),
+                editedAtLong = now,
+            )
+        } else {
+            val targets = resolveTargetEndpoints(conv)
+            if (targets.isNotEmpty()) {
+                val aesKey = resolveNearbyAesKey(conv, profile.peerUuid)
+                val encrypted = aesKey?.let {
+                    crypto.encryptText(it, trimmed, aad = nearbyAadFor(conv, profile.peerUuid, messageId))
+                }
+                val pkt = P2pPacket(
+                    packetType = PacketType.MESSAGE_EDIT,
+                    messageId = UUID.randomUUID().toString(),
+                    senderPeerUuid = profile.peerUuid,
+                    senderNickname = profile.nickname.ifBlank { "NearChat User" },
+                    conversationType = conv.type,
+                    roomCode = conv.roomCode,
+                    targetMessageId = messageId,
+                    body = encrypted?.ciphertextBase64 ?: trimmed,
+                    ivBase64 = encrypted?.ivBase64,
+                    encrypted = encrypted != null,
+                    editedAt = now,
+                )
+                recordSeenMessage(pkt.messageId)
+                mesh.sendPacketBytes(targets, pkt)
+            }
+        }
+    }
+
+    suspend fun forwardMessage(sourceMessageId: String, targetConversationId: String): Result<String> = withContext(Dispatchers.IO) {
+        val src = dao.getMessageById(sourceMessageId) ?: return@withContext Result.failure(IllegalStateException("Message not found"))
+        val targetConv = dao.getConversation(targetConversationId) ?: return@withContext Result.failure(IllegalStateException("Conversation not found"))
+        val profile = profileStore.profileFlow.first()
+        val forwardedFrom = src.forwardedFromName ?: src.senderName.ifBlank { "NearChat User" }
+        val now = System.currentTimeMillis()
+        val msgId = UUID.randomUUID().toString()
+        val ttl = targetConv.ephemeralTtlSeconds
+        val expiresAt = if (ttl > 0) now + ttl * 1000L else null
+
+        val localCopyFile: File? = src.attachmentLocalPath?.let { File(it) }?.takeIf { it.exists() }?.let { orig ->
+            val mediaDir = File(context.filesDir, "chat_media").apply { mkdirs() }
+            val ext = orig.extension.ifBlank { "bin" }
+            val dest = File(mediaDir, "fwd_${now}_${orig.nameWithoutExtension.take(12)}.$ext")
+            runCatching { orig.copyTo(dest, overwrite = true); dest }.getOrNull()
+        }
+
+        if (targetConv.transportMode == TransportMode.INTERNET) {
+            if (_banReason.value != null) {
+                localCopyFile?.delete()
+                return@withContext Result.failure(IllegalStateException("Account suspended"))
+            }
+            val mediaBytes = localCopyFile?.readBytes()
+            if (mediaBytes != null && mediaBytes.size > InternetRelayRepository.MAX_RELAY_MEDIA_RAW_BYTES) {
+                localCopyFile.delete()
+                return@withContext Result.failure(IllegalArgumentException("Attachment exceeds 600 KB online relay limit."))
+            }
+            val myUid = relay.currentUserUid()
+            val senderId = myUid ?: profile.peerUuid
+            val relayDoc = relayConversationsById[targetConversationId]
+            val memberUids = if (myUid != null) {
+                relayDoc?.memberUids ?: listOfNotNull(myUid, targetConv.peerUuid).distinct()
+            } else emptyList()
+            val aesKey = if (myUid != null) resolveInternetAesKey(targetConv, relayDoc, myUid) else null
+
+            val preview = when (src.type) {
+                MessageType.IMAGE -> "📷 Photo"
+                MessageType.FILE -> "📎 ${src.attachmentName ?: "File"}"
+                MessageType.VOICE -> "🎤 Voice note"
+                MessageType.STICKER -> "✨ Sticker"
+                else -> src.body
+            }
+            dao.upsertMessage(
+                MessageEntity(
+                    messageId = msgId,
+                    conversationId = targetConversationId,
+                    senderPeerUuid = senderId,
+                    senderName = profile.nickname.ifBlank { "Me" },
+                    senderAvatarColorIndex = profile.avatarColorIndex,
+                    senderBorderId = BorderIds.sanitize(profile.avatarBorderId),
+                    isFromMe = true,
+                    type = src.type,
+                    body = src.body,
+                    attachmentLocalPath = localCopyFile?.absolutePath,
+                    attachmentName = src.attachmentName,
+                    attachmentMimeType = src.attachmentMimeType,
+                    attachmentSizeBytes = localCopyFile?.length() ?: src.attachmentSizeBytes,
+                    durationMs = src.durationMs,
+                    stickerLabel = src.stickerLabel,
+                    transferProgress = if (myUid != null && aesKey != null) 0.2f else 0f,
+                    status = MessageStatus.SENDING,
+                    encrypted = true,
+                    ttlSeconds = ttl,
+                    expiresAt = expiresAt,
+                    forwardedFromName = forwardedFrom,
+                    createdAt = now,
+                )
+            )
+            recordSeenMessage(msgId)
+            dao.updateConversationPreview(targetConversationId, preview, now, incrementUnread = false)
+            if (myUid != null && aesKey != null) {
+                val res = relay.sendEncryptedMessage(
+                    conversationId = targetConversationId,
+                    messageId = msgId,
+                    localProfile = profile,
+                    memberUids = memberUids,
+                    aesKey = aesKey,
+                    messageType = src.type,
+                    content = EncryptedMessageContent(
+                        body = src.body,
+                        attachmentName = src.attachmentName,
+                        attachmentMimeType = src.attachmentMimeType,
+                        attachmentSizeBytes = localCopyFile?.length() ?: src.attachmentSizeBytes,
+                        durationMs = src.durationMs,
+                        stickerLabel = src.stickerLabel,
+                        forwardedFromName = forwardedFrom,
+                    ),
+                    ttlSeconds = ttl,
+                    mediaBytes = mediaBytes,
+                )
+                if (res.isSuccess) {
+                    dao.updateTransferState(msgId, 1f, MessageStatus.DELIVERED)
+                } else {
+                    dao.updateTransferState(msgId, 0f, MessageStatus.SENDING)
+                }
+            }
+            return@withContext Result.success(targetConv.title)
+        }
+
+        // Nearby forward
+        val targets = resolveTargetEndpoints(targetConv)
+        val aesKey = resolveNearbyAesKey(targetConv, profile.peerUuid)
+        val myPub = crypto.getOrCreateIdentityPublicKeyBase64()
+        val preview = when (src.type) {
+            MessageType.IMAGE -> "📷 Photo"
+            MessageType.FILE -> "📎 ${src.attachmentName ?: "File"}"
+            MessageType.VOICE -> "🎤 Voice note"
+            MessageType.STICKER -> "✨ Sticker"
+            else -> src.body
+        }
+        val isMediaPayload = localCopyFile != null &&
+            (src.type == MessageType.IMAGE || src.type == MessageType.FILE || src.type == MessageType.VOICE || (src.type == MessageType.STICKER && src.body.startsWith("custom:")))
+
+        dao.upsertMessage(
+            MessageEntity(
+                messageId = msgId,
+                conversationId = targetConversationId,
+                senderPeerUuid = profile.peerUuid,
+                senderName = profile.nickname.ifBlank { "Me" },
+                senderAvatarColorIndex = profile.avatarColorIndex,
+                senderBorderId = BorderIds.sanitize(profile.avatarBorderId),
+                isFromMe = true,
+                type = src.type,
+                body = src.body,
+                attachmentLocalPath = localCopyFile?.absolutePath,
+                attachmentName = src.attachmentName,
+                attachmentMimeType = src.attachmentMimeType,
+                attachmentSizeBytes = localCopyFile?.length() ?: src.attachmentSizeBytes,
+                durationMs = src.durationMs,
+                stickerLabel = src.stickerLabel,
+                transferProgress = if (targets.isNotEmpty() && !isMediaPayload) 1f else 0f,
+                status = if (!isMediaPayload && targets.isNotEmpty()) MessageStatus.SENT else MessageStatus.SENDING,
+                encrypted = aesKey != null,
+                ttlSeconds = ttl,
+                expiresAt = expiresAt,
+                forwardedFromName = forwardedFrom,
+                createdAt = now,
+            )
+        )
+        recordSeenMessage(msgId)
+        dao.updateConversationPreview(targetConversationId, preview, now, incrementUnread = false)
+
+        if (targets.isNotEmpty()) {
+            val compactAvatar = recompressBase64ForP2p(profile.avatarThumbnailBase64, maxDim = 96, maxRawBytes = 4_000)
+            if (isMediaPayload && localCopyFile != null) {
+                val fileName = src.attachmentName ?: localCopyFile.name
+                val encryptedFile = aesKey?.let {
+                    val encTarget = File(context.cacheDir, "enc_fwd_$msgId.bin")
+                    if (crypto.encryptFile(it, localCopyFile, encTarget, aad = nearbyAadFor(targetConv, profile.peerUuid, msgId, "|file"))) encTarget else null
+                }
+                val encryptedTitle = aesKey?.let {
+                    crypto.encryptText(it, fileName, aad = nearbyAadFor(targetConv, profile.peerUuid, msgId, "|name"))
+                }
+                val pid = mesh.sendFilePayload(targets, encryptedFile ?: localCopyFile) { payloadId ->
+                    P2pPacket(
+                        packetType = PacketType.MEDIA_HEADER,
+                        messageId = msgId,
+                        senderPeerUuid = profile.peerUuid,
+                        senderUserNumber = profile.userNumber.ifBlank { null },
+                        senderNickname = profile.nickname.ifBlank { "NearChat User" },
+                        senderAvatarColorIndex = profile.avatarColorIndex,
+                        senderBorderId = BorderIds.sanitize(profile.avatarBorderId),
+                        senderAvatarBase64 = compactAvatar,
+                        senderPublicKeyBase64 = myPub,
+                        senderBadges = profile.earnedBadgeIds.toList(),
+                        conversationType = targetConv.type,
+                        roomCode = targetConv.roomCode,
+                        roomTitle = if (targetConv.type == ConversationType.GROUP_ROOM) targetConv.title else null,
+                        body = encryptedTitle?.ciphertextBase64 ?: fileName,
+                        ivBase64 = encryptedTitle?.ivBase64,
+                        encrypted = encryptedFile != null && encryptedTitle != null,
+                        ttlSeconds = ttl,
+                        payloadId = payloadId,
+                        attachmentName = fileName,
+                        attachmentMimeType = src.attachmentMimeType,
+                        attachmentSizeBytes = localCopyFile.length(),
+                        isImage = src.type == MessageType.IMAGE,
+                        isVoiceNote = src.type == MessageType.VOICE,
+                        isSticker = src.type == MessageType.STICKER,
+                        audioDurationMs = src.durationMs,
+                        stickerLabel = src.stickerLabel,
+                        forwardedFromName = forwardedFrom,
+                        createdAt = now,
+                    )
+                }
+                if (pid != null) {
+                    payloadToIncomingMedia[pid] = IncomingMediaMeta(
+                        messageId = msgId,
+                        conversationId = targetConversationId,
+                        encrypted = false,
+                        conversationType = targetConv.type,
+                        senderPeerUuid = profile.peerUuid,
+                        senderPublicKeyBase64 = myPub,
+                        fileName = fileName,
+                    )
+                }
+            } else {
+                val encrypted = aesKey?.let {
+                    crypto.encryptText(it, src.body, aad = nearbyAadFor(targetConv, profile.peerUuid, msgId))
+                }
+                val pkt = P2pPacket(
+                    packetType = PacketType.CHAT_TEXT,
+                    messageId = msgId,
+                    senderPeerUuid = profile.peerUuid,
+                    senderUserNumber = profile.userNumber.ifBlank { null },
+                    senderNickname = profile.nickname.ifBlank { "NearChat User" },
+                    senderAvatarColorIndex = profile.avatarColorIndex,
+                    senderBorderId = BorderIds.sanitize(profile.avatarBorderId),
+                    senderAvatarBase64 = compactAvatar,
+                    senderPublicKeyBase64 = myPub,
+                    senderBadges = profile.earnedBadgeIds.toList(),
+                    conversationType = targetConv.type,
+                    roomCode = targetConv.roomCode,
+                    roomTitle = if (targetConv.type == ConversationType.GROUP_ROOM) targetConv.title else null,
+                    body = encrypted?.ciphertextBase64 ?: src.body,
+                    ivBase64 = encrypted?.ivBase64,
+                    encrypted = encrypted != null,
+                    ttlSeconds = ttl,
+                    isSticker = src.type == MessageType.STICKER,
+                    forwardedFromName = forwardedFrom,
+                    createdAt = now,
+                )
+                val sent = mesh.sendPacketBytes(targets, pkt) ||
+                    mesh.sendPacketBytes(targets, pkt.copy(senderAvatarBase64 = null))
+                if (!sent) dao.updateTransferState(msgId, 0f, MessageStatus.SENDING)
+            }
+        }
+        Result.success(targetConv.title)
     }
 
     suspend fun updateEphemeralSetting(conversationId: String, ttlSeconds: Int) = withContext(Dispatchers.IO) {
@@ -1801,15 +2244,20 @@ class ChatRepository(
         val isVideo = callType == "VIDEO"
         val callId = "call_${UUID.randomUUID().toString().replace("-", "").take(12)}"
         val peerId = conv.peerUuid ?: conv.roomCode ?: conversationId
+        val peerAvatar = conv.avatarThumbnailBase64 ?: dao.getPeer(peerId)?.avatarThumbnailBase64
 
         val myUid = relay.currentUserUid()
         if (conv.transportMode == TransportMode.INTERNET) {
             if (_banReason.value != null) {
-                _relayStatusMessage.value = "Account suspended: ${_banReason.value}"
+                emitSystemNotice(message = "Account suspended: ${_banReason.value}", tone = SystemNoticeTone.ALERT)
                 return@withContext
             }
             if (myUid == null || conv.peerUuid == null) {
-                _relayStatusMessage.value = "Sign in with Google to place Internet calls."
+                emitSystemNotice(
+                    message = "Sign in with Google to place online calls.",
+                    tone = SystemNoticeTone.ALERT,
+                    action = SystemNoticeAction.LINK_ACCOUNT,
+                )
                 return@withContext
             }
             _activeCallState.value = ActiveCallState(
@@ -1819,6 +2267,7 @@ class ChatRepository(
                 peerName = conv.title,
                 peerBorderId = BorderIds.sanitize(conv.avatarBorderId),
                 peerColorIndex = conv.avatarColorIndex,
+                peerAvatarBase64 = peerAvatar,
                 callType = callType,
                 status = CallSessionStatus.RINGING_OUTGOING,
                 transportMode = conv.transportMode,
@@ -1838,6 +2287,7 @@ class ChatRepository(
                     callerName = profile.nickname.ifBlank { "NearChat User" },
                     callerBorderId = BorderIds.sanitize(profile.avatarBorderId),
                     callerAvatarColorIndex = profile.avatarColorIndex,
+                    callerAvatarThumbnailBase64 = profile.avatarThumbnailBase64?.takeIf { it.length <= 25_000 },
                     callType = callType,
                     status = "RINGING",
                     createdAtLong = now,
@@ -1846,7 +2296,10 @@ class ChatRepository(
             )
             if (createRes.isFailure) {
                 _activeCallState.value = null
-                _relayStatusMessage.value = createRes.exceptionOrNull()?.localizedMessage ?: "Could not start call."
+                emitSystemNotice(
+                    message = createRes.exceptionOrNull()?.localizedMessage ?: "Could not start call.",
+                    tone = SystemNoticeTone.ALERT,
+                )
                 return@withContext
             }
             attachInternetCallListeners(callId, myUid, isVideo)
@@ -1854,9 +2307,14 @@ class ChatRepository(
         } else {
             val targets = resolveTargetEndpoints(conv)
             if (targets.isEmpty()) {
-                _relayStatusMessage.value = "Peer is currently offline. Connect on Nearby first."
+                emitSystemNotice(
+                    message = "Peer is currently offline. Connect on Nearby first.",
+                    tone = SystemNoticeTone.ALERT,
+                    action = SystemNoticeAction.OPEN_NEARBY,
+                )
                 return@withContext
             }
+            val compactAvatar = recompressBase64ForP2p(profile.avatarThumbnailBase64, maxDim = 96, maxRawBytes = 4_000)
             _activeCallState.value = ActiveCallState(
                 callId = callId,
                 conversationId = conversationId,
@@ -1864,6 +2322,7 @@ class ChatRepository(
                 peerName = conv.title,
                 peerBorderId = BorderIds.sanitize(conv.avatarBorderId),
                 peerColorIndex = conv.avatarColorIndex,
+                peerAvatarBase64 = peerAvatar,
                 callType = callType,
                 status = CallSessionStatus.RINGING_OUTGOING,
                 transportMode = conv.transportMode,
@@ -1872,24 +2331,24 @@ class ChatRepository(
                 isCameraEnabled = isVideo,
                 useFrontCamera = true,
             )
-            val sent = mesh.sendPacketBytes(
-                targets,
-                P2pPacket(
-                    packetType = PacketType.CALL_INVITE,
-                    messageId = callId,
-                    senderPeerUuid = profile.peerUuid,
-                    senderNickname = profile.nickname.ifBlank { "NearChat User" },
-                    senderAvatarColorIndex = profile.avatarColorIndex,
-                    senderBorderId = BorderIds.sanitize(profile.avatarBorderId),
-                    conversationType = conv.type,
-                    roomCode = conv.roomCode,
-                    callId = callId,
-                    callType = callType,
-                )
+            val invitePacket = P2pPacket(
+                packetType = PacketType.CALL_INVITE,
+                messageId = callId,
+                senderPeerUuid = profile.peerUuid,
+                senderNickname = profile.nickname.ifBlank { "NearChat User" },
+                senderAvatarColorIndex = profile.avatarColorIndex,
+                senderBorderId = BorderIds.sanitize(profile.avatarBorderId),
+                senderAvatarBase64 = compactAvatar,
+                conversationType = conv.type,
+                roomCode = conv.roomCode,
+                callId = callId,
+                callType = callType,
             )
+            val sent = mesh.sendPacketBytes(targets, invitePacket) ||
+                mesh.sendPacketBytes(targets, invitePacket.copy(senderAvatarBase64 = null))
             if (!sent) {
                 _activeCallState.value = null
-                _relayStatusMessage.value = "Could not send call invite."
+                emitSystemNotice(message = "Could not send call invite.", tone = SystemNoticeTone.ALERT)
                 return@withContext
             }
             scheduleOutgoingCallTimeout(callId)
@@ -1916,7 +2375,6 @@ class ChatRepository(
         _activeCallState.value = current.copy(
             status = CallSessionStatus.CONNECTED,
             connectedAtMs = System.currentTimeMillis(),
-            isSpeakerOn = isVideo,
             isCameraEnabled = isVideo,
         )
         val myUid = relay.currentUserUid()
@@ -2023,12 +2481,17 @@ class ChatRepository(
     }
 
     private fun startCallMediaStreaming(isVideo: Boolean) {
-        callMediaEngine.startAudioStream(speakerByDefault = isVideo) { audioChunkB64 ->
+        val initial = _activeCallState.value
+        val useSpeaker = initial?.isSpeakerOn ?: isVideo
+        val startMuted = initial?.isMuted ?: false
+        callMediaEngine.startAudioStream(speakerByDefault = useSpeaker) { audioChunkB64 ->
             val cur = _activeCallState.value ?: return@startAudioStream
             if (cur.status == CallSessionStatus.CONNECTED) {
                 scope.launch { sendCallMediaSignal(cur, "AUDIO", audioChunkB64) }
             }
         }
+        callMediaEngine.setMuted(startMuted)
+        callMediaEngine.setSpeakerphone(useSpeaker)
     }
 
     private suspend fun sendCallMediaSignal(call: ActiveCallState, signalType: String, payloadBase64: String) {
@@ -2173,6 +2636,7 @@ class ChatRepository(
                 stopInternetRelayListeners()
                 if (user != null) {
                     profileStore.ensureUserNumber()
+                    profileStore.ensureNearbyShortUid()
                     profileStore.grantDiamondVipIfEligible(user.email)
                     val remote = relay.fetchDirectoryUser(user.uid)
                     if (remote != null) {
@@ -2270,6 +2734,9 @@ class ChatRepository(
                 }
                 if (_activeCallState.value == null) {
                     val convId = "inet_dm_${listOf(uid, ringing.callerUid).sorted().joinToString("_")}"
+                    val callerAvatar = ringing.callerAvatarThumbnailBase64
+                        ?: dao.getPeer(ringing.callerUid)?.avatarThumbnailBase64
+                        ?: dao.getConversation(convId)?.avatarThumbnailBase64
                     _activeCallState.value = ActiveCallState(
                         callId = ringing.callId,
                         conversationId = convId,
@@ -2277,6 +2744,7 @@ class ChatRepository(
                         peerName = ringing.callerName,
                         peerBorderId = BorderIds.sanitize(ringing.callerBorderId),
                         peerColorIndex = ringing.callerAvatarColorIndex,
+                        peerAvatarBase64 = callerAvatar,
                         callType = ringing.callType,
                         status = CallSessionStatus.RINGING_INCOMING,
                         transportMode = TransportMode.INTERNET,
@@ -2500,21 +2968,50 @@ class ChatRepository(
 
         val memberDirJson = if (isRoom) {
             val snapshots = doc.memberUids.distinct().map { uid ->
-                val cachedPeer = dao.getPeer(uid)
+                var cachedPeer = dao.getPeer(uid)
+                if (cachedPeer == null || cachedPeer.userNumber.isNullOrBlank()) {
+                    val fetched = if (uid == myUid) null else relay.fetchDirectoryUser(uid)
+                    if (fetched != null) {
+                        val upserted = PeerEntity(
+                            peerUuid = fetched.uid,
+                            nickname = fetched.nickname,
+                            avatarEmoji = "",
+                            avatarColorIndex = fetched.avatarColorIndex,
+                            avatarThumbnailBase64 = fetched.avatarThumbnailBase64,
+                            avatarBorderId = BorderIds.sanitize(fetched.avatarBorderId),
+                            bannerThumbnailBase64 = fetched.bannerThumbnailBase64,
+                            publicKeyBase64 = fetched.publicKeyBase64,
+                            firebaseUid = fetched.uid,
+                            userNumber = fetched.userNumber.ifBlank { null },
+                            bio = fetched.bio,
+                            socialLink = fetched.socialLink,
+                            gender = fetched.gender,
+                            badgesCsv = fetched.earnedBadgeIds.joinToString(","),
+                            animatedBannerStyle = AnimatedBannerIds.sanitize(fetched.animatedBannerStyle),
+                            lastSeenAt = System.currentTimeMillis(),
+                        )
+                        dao.upsertPeer(upserted)
+                        cachedPeer = upserted
+                    }
+                }
+                val isSelf = uid == myUid
+                val selfProfile = if (isSelf) profileStore.profileFlow.first() else null
                 GroupMemberSnapshot(
                     id = uid,
                     name = doc.memberNicknames[uid]?.takeIf { it.isNotBlank() }
                         ?: cachedPeer?.nickname?.takeIf { it.isNotBlank() }
+                        ?: selfProfile?.nickname?.takeIf { it.isNotBlank() }
                         ?: "Member ${uid.take(6)}",
-                    userNumber = cachedPeer?.userNumber.orEmpty(),
-                    colorIndex = doc.memberColors[uid] ?: cachedPeer?.avatarColorIndex ?: 0,
-                    borderId = BorderIds.sanitize(doc.memberBorders[uid] ?: cachedPeer?.avatarBorderId),
-                    avatarThumbnailBase64 = cachedPeer?.avatarThumbnailBase64,
+                    userNumber = cachedPeer?.userNumber.orEmpty().ifBlank { selfProfile?.userNumber.orEmpty() },
+                    colorIndex = doc.memberColors[uid] ?: cachedPeer?.avatarColorIndex ?: selfProfile?.avatarColorIndex ?: 0,
+                    borderId = BorderIds.sanitize(doc.memberBorders[uid] ?: cachedPeer?.avatarBorderId ?: selfProfile?.avatarBorderId),
+                    avatarThumbnailBase64 = cachedPeer?.avatarThumbnailBase64 ?: selfProfile?.avatarThumbnailBase64,
                     badges = cachedPeer?.badgesCsv
                         ?.split(",")
                         ?.map { it.trim() }
                         ?.filter { it.isNotBlank() }
-                        .orEmpty(),
+                        .orEmpty()
+                        .ifEmpty { selfProfile?.earnedBadgeIds?.toList().orEmpty() },
                 )
             }
             if (snapshots.isNotEmpty()) json.encodeToString(snapshots) else existing?.memberDirectoryJson.orEmpty()
@@ -2522,32 +3019,32 @@ class ChatRepository(
             existing?.memberDirectoryJson.orEmpty()
         }
 
-        dao.upsertConversation(
-            ConversationEntity(
-                conversationId = doc.id,
-                type = doc.type,
-                transportMode = TransportMode.INTERNET,
-                title = resolvedTitle,
-                peerUuid = peerUid,
-                peerUserNumber = resolvedPeerNumber,
-                roomCode = doc.roomCode,
-                avatarEmoji = "",
-                avatarColorIndex = peerColor,
-                avatarThumbnailBase64 = resolvedAvatarThumb,
-                avatarBorderId = peerBorder,
-                bannerThumbnailBase64 = resolvedBannerThumb,
-                peerPublicKeyBase64 = peerPub ?: existing?.peerPublicKeyBase64,
-                roomKeyBase64 = resolvedRoomKeyB64,
-                ephemeralTtlSeconds = doc.ephemeralTtlSeconds,
-                unreadCount = existing?.unreadCount ?: 0,
-                lastMessagePreview = preservedPreview,
-                lastMessageAt = maxOf(existing?.lastMessageAt ?: 0L, remoteUpdatedMs),
-                groupDescription = groupDesc,
-                memberRolesJson = rolesJson,
-                blockedPeerIdsJson = blockedJson,
-                memberDirectoryJson = memberDirJson,
-            )
+        val updatedConv = ConversationEntity(
+            conversationId = doc.id,
+            type = doc.type,
+            transportMode = TransportMode.INTERNET,
+            title = resolvedTitle,
+            peerUuid = peerUid,
+            peerUserNumber = resolvedPeerNumber,
+            roomCode = doc.roomCode,
+            avatarEmoji = "",
+            avatarColorIndex = peerColor,
+            avatarThumbnailBase64 = resolvedAvatarThumb,
+            avatarBorderId = peerBorder,
+            bannerThumbnailBase64 = resolvedBannerThumb,
+            peerPublicKeyBase64 = peerPub ?: existing?.peerPublicKeyBase64,
+            roomKeyBase64 = resolvedRoomKeyB64,
+            ephemeralTtlSeconds = doc.ephemeralTtlSeconds,
+            unreadCount = existing?.unreadCount ?: 0,
+            lastMessagePreview = preservedPreview,
+            lastMessageAt = maxOf(existing?.lastMessageAt ?: 0L, remoteUpdatedMs),
+            groupDescription = groupDesc,
+            memberRolesJson = rolesJson,
+            blockedPeerIdsJson = blockedJson,
+            memberDirectoryJson = memberDirJson,
         )
+        dao.upsertConversation(updatedConv)
+        flushPendingInternetMessagesForConversation(updatedConv, myUid)
     }
 
     private fun ensureMessageListenerForConversation(uid: String, conversationId: String) {
@@ -2582,7 +3079,18 @@ class ChatRepository(
                 remoteMsgs.forEach { doc ->
                     val isReadByOther = doc.readByUids.any { it != doc.senderUid }
                     val existingMsg = dao.getMessageById(doc.id)
+                    val remoteReactionsJson = if (doc.reactions.isEmpty()) "" else json.encodeToString(doc.reactions)
                     if (existingMsg != null) {
+                        if (remoteReactionsJson != existingMsg.reactionsJson) {
+                            dao.updateMessageReactions(doc.id, remoteReactionsJson)
+                        }
+                        val remoteEdited = doc.editedAtLong
+                        if (remoteEdited != null && remoteEdited > (existingMsg.editedAt ?: 0L)) {
+                            val editedDecrypted = relay.decryptMessageContent(aesKey, conversationId, doc)
+                            if (editedDecrypted != null) {
+                                dao.updateMessageBodyAndEditedAt(doc.id, editedDecrypted.body, remoteEdited)
+                            }
+                        }
                         if (doc.senderUid == uid) {
                             if (isReadByOther && existingMsg.status != MessageStatus.READ) {
                                 dao.updateMessageStatusAndReadAt(
@@ -2653,6 +3161,9 @@ class ChatRepository(
                         encrypted = decrypted != null,
                         ttlSeconds = doc.ttlSeconds,
                         expiresAt = expiresAt,
+                        reactionsJson = remoteReactionsJson,
+                        editedAt = doc.editedAtLong,
+                        forwardedFromName = decrypted?.forwardedFromName,
                         createdAt = createdMs,
                     )
                     dao.upsertMessage(entity)
@@ -2771,6 +3282,9 @@ class ChatRepository(
                     encrypted = decrypted != null,
                     ttlSeconds = doc.ttlSeconds,
                     expiresAt = expiresAt,
+                    reactionsJson = if (doc.reactions.isEmpty()) "" else json.encodeToString(doc.reactions),
+                    editedAt = doc.editedAtLong,
+                    forwardedFromName = decrypted?.forwardedFromName,
                     createdAt = createdMs,
                 )
             )
@@ -2915,9 +3429,20 @@ class ChatRepository(
     }
 
     private suspend fun flushPendingNearbyMessages(peerUuid: String, endpointId: String) {
-        val convId = "dm_$peerUuid"
-        val conv = dao.getConversation(convId) ?: return
-        val pending = dao.getRetryableOutgoingMessages(convId)
+        dao.getConversation("dm_$peerUuid")?.let { conv ->
+            flushPendingNearbyMessagesForConversation(conv, listOf(endpointId))
+        }
+        dao.getGroupRooms().forEach { roomConv ->
+            flushPendingNearbyMessagesForConversation(roomConv, listOf(endpointId))
+        }
+    }
+
+    private suspend fun flushPendingNearbyMessagesForConversation(
+        conv: ConversationEntity,
+        targets: List<String>,
+    ) {
+        if (targets.isEmpty()) return
+        val pending = dao.getRetryableOutgoingMessages(conv.conversationId)
         if (pending.isEmpty()) return
         val profile = profileStore.profileFlow.first()
         val myPub = crypto.getOrCreateIdentityPublicKeyBase64()
@@ -2925,32 +3450,139 @@ class ChatRepository(
         val compactAvatar = recompressBase64ForP2p(profile.avatarThumbnailBase64, maxDim = 96, maxRawBytes = 4_000)
 
         pending.forEach { msg ->
-            val aad = nearbyAadFor(conv, profile.peerUuid, msg.messageId)
-            val encrypted = aesKey?.let { crypto.encryptText(it, msg.body, aad = aad) }
-            val packet = P2pPacket(
-                packetType = PacketType.CHAT_TEXT,
+            val localFile = msg.attachmentLocalPath?.let { File(it) }?.takeIf { it.exists() }
+            val isMediaFile = localFile != null &&
+                (msg.type == MessageType.IMAGE ||
+                    msg.type == MessageType.FILE ||
+                    msg.type == MessageType.VOICE ||
+                    (msg.type == MessageType.STICKER && msg.body.startsWith("custom:")))
+
+            if (isMediaFile && localFile != null) {
+                val fileName = msg.attachmentName ?: localFile.name
+                val encryptedFile = aesKey?.let {
+                    val encTarget = File(context.cacheDir, "enc_retry_${msg.messageId}.bin")
+                    if (crypto.encryptFile(it, localFile, encTarget, aad = nearbyAadFor(conv, profile.peerUuid, msg.messageId, "|file"))) {
+                        encTarget
+                    } else null
+                }
+                val encryptedTitle = aesKey?.let {
+                    crypto.encryptText(it, fileName, aad = nearbyAadFor(conv, profile.peerUuid, msg.messageId, "|name"))
+                }
+                val payloadId = mesh.sendFilePayload(targets, encryptedFile ?: localFile) { pid ->
+                    P2pPacket(
+                        packetType = PacketType.MEDIA_HEADER,
+                        messageId = msg.messageId,
+                        senderPeerUuid = profile.peerUuid,
+                        senderUserNumber = profile.userNumber.ifBlank { null },
+                        senderNickname = profile.nickname.ifBlank { "NearChat User" },
+                        senderAvatarColorIndex = profile.avatarColorIndex,
+                        senderBorderId = BorderIds.sanitize(profile.avatarBorderId),
+                        senderAvatarBase64 = compactAvatar,
+                        senderPublicKeyBase64 = myPub,
+                        senderBadges = profile.earnedBadgeIds.toList(),
+                        conversationType = conv.type,
+                        roomCode = conv.roomCode,
+                        roomTitle = if (conv.type == ConversationType.GROUP_ROOM) conv.title else null,
+                        body = encryptedTitle?.ciphertextBase64 ?: fileName,
+                        ivBase64 = encryptedTitle?.ivBase64,
+                        encrypted = encryptedFile != null && encryptedTitle != null,
+                        ttlSeconds = msg.ttlSeconds,
+                        payloadId = pid,
+                        attachmentName = fileName,
+                        attachmentMimeType = msg.attachmentMimeType,
+                        attachmentSizeBytes = localFile.length(),
+                        isImage = msg.type == MessageType.IMAGE,
+                        isVoiceNote = msg.type == MessageType.VOICE,
+                        isSticker = msg.type == MessageType.STICKER,
+                        audioDurationMs = msg.durationMs,
+                        stickerLabel = msg.stickerLabel,
+                        forwardedFromName = msg.forwardedFromName,
+                        createdAt = msg.createdAt,
+                    )
+                }
+                if (payloadId != null) {
+                    payloadToIncomingMedia[payloadId] = IncomingMediaMeta(
+                        messageId = msg.messageId,
+                        conversationId = conv.conversationId,
+                        encrypted = false,
+                        conversationType = conv.type,
+                        senderPeerUuid = profile.peerUuid,
+                        senderPublicKeyBase64 = myPub,
+                        fileName = fileName,
+                    )
+                    dao.updateTransferState(msg.messageId, 0.25f, MessageStatus.SENDING)
+                }
+            } else {
+                val aad = nearbyAadFor(conv, profile.peerUuid, msg.messageId)
+                val encrypted = aesKey?.let { crypto.encryptText(it, msg.body, aad = aad) }
+                val packet = P2pPacket(
+                    packetType = PacketType.CHAT_TEXT,
+                    messageId = msg.messageId,
+                    senderPeerUuid = profile.peerUuid,
+                    senderUserNumber = profile.userNumber.ifBlank { null },
+                    senderNickname = profile.nickname.ifBlank { "NearChat User" },
+                    senderAvatarColorIndex = profile.avatarColorIndex,
+                    senderBorderId = BorderIds.sanitize(profile.avatarBorderId),
+                    senderAvatarBase64 = compactAvatar,
+                    senderPublicKeyBase64 = myPub,
+                    senderBadges = profile.earnedBadgeIds.toList(),
+                    conversationType = conv.type,
+                    roomCode = conv.roomCode,
+                    roomTitle = if (conv.type == ConversationType.GROUP_ROOM) conv.title else null,
+                    body = encrypted?.ciphertextBase64 ?: msg.body,
+                    ivBase64 = encrypted?.ivBase64,
+                    encrypted = encrypted != null,
+                    ttlSeconds = msg.ttlSeconds,
+                    isSticker = msg.type == MessageType.STICKER,
+                    forwardedFromName = msg.forwardedFromName,
+                    createdAt = msg.createdAt,
+                )
+                val sent = mesh.sendPacketBytes(targets, packet) ||
+                    mesh.sendPacketBytes(targets, packet.copy(senderAvatarBase64 = null))
+                if (sent) {
+                    dao.updateTransferState(msg.messageId, 1f, MessageStatus.SENT)
+                }
+            }
+        }
+    }
+
+    private suspend fun flushPendingInternetMessagesForConversation(
+        conv: ConversationEntity,
+        myUid: String,
+    ) {
+        if (_banReason.value != null) return
+        val pending = dao.getRetryableOutgoingMessages(conv.conversationId)
+        if (pending.isEmpty()) return
+        val relayDoc = relayConversationsById[conv.conversationId] ?: return
+        val aesKey = resolveInternetAesKey(conv, relayDoc, myUid) ?: return
+        val profile = profileStore.profileFlow.first()
+
+        pending.forEach { msg ->
+            val mediaBytes = msg.attachmentLocalPath?.let { File(it) }?.takeIf { it.exists() }?.readBytes()
+            if (mediaBytes != null && mediaBytes.size > InternetRelayRepository.MAX_RELAY_MEDIA_RAW_BYTES) {
+                return@forEach
+            }
+            val res = relay.sendEncryptedMessage(
+                conversationId = conv.conversationId,
                 messageId = msg.messageId,
-                senderPeerUuid = profile.peerUuid,
-                senderUserNumber = profile.userNumber.ifBlank { null },
-                senderNickname = profile.nickname.ifBlank { "NearChat User" },
-                senderAvatarColorIndex = profile.avatarColorIndex,
-                senderBorderId = BorderIds.sanitize(profile.avatarBorderId),
-                senderAvatarBase64 = compactAvatar,
-                senderPublicKeyBase64 = myPub,
-                senderBadges = profile.earnedBadgeIds.toList(),
-                conversationType = conv.type,
-                roomCode = conv.roomCode,
-                body = encrypted?.ciphertextBase64 ?: msg.body,
-                ivBase64 = encrypted?.ivBase64,
-                encrypted = encrypted != null,
+                localProfile = profile,
+                memberUids = relayDoc.memberUids,
+                aesKey = aesKey,
+                messageType = msg.type,
+                content = EncryptedMessageContent(
+                    body = msg.body,
+                    attachmentName = msg.attachmentName,
+                    attachmentMimeType = msg.attachmentMimeType,
+                    attachmentSizeBytes = mediaBytes?.size?.toLong() ?: msg.attachmentSizeBytes,
+                    durationMs = msg.durationMs,
+                    stickerLabel = msg.stickerLabel,
+                    forwardedFromName = msg.forwardedFromName,
+                ),
                 ttlSeconds = msg.ttlSeconds,
-                isSticker = msg.type == MessageType.STICKER,
-                createdAt = msg.createdAt,
+                mediaBytes = mediaBytes,
             )
-            val sent = mesh.sendPacketBytes(listOf(endpointId), packet) ||
-                mesh.sendPacketBytes(listOf(endpointId), packet.copy(senderAvatarBase64 = null))
-            if (sent) {
-                dao.updateTransferState(msg.messageId, 1f, MessageStatus.SENT)
+            if (res.isSuccess) {
+                dao.updateTransferState(msg.messageId, 1f, MessageStatus.DELIVERED)
             }
         }
     }
@@ -3142,6 +3774,58 @@ class ChatRepository(
                 val convId = "room_$roomCode"
                 val existing = dao.getConversation(convId)
                 if (existing != null) {
+                    val peerBorder = BorderIds.sanitize(packet.senderBorderId)
+                    val existingPeer = dao.getPeer(packet.senderPeerUuid)
+                    val cachedOrIncomingPeer = PeerEntity(
+                        peerUuid = packet.senderPeerUuid,
+                        nickname = packet.senderNickname.ifBlank { existingPeer?.nickname ?: "NearChat User" },
+                        avatarEmoji = "",
+                        avatarColorIndex = packet.senderAvatarColorIndex,
+                        avatarThumbnailBase64 = packet.senderAvatarBase64 ?: existingPeer?.avatarThumbnailBase64,
+                        avatarBorderId = peerBorder,
+                        bannerThumbnailBase64 = packet.senderBannerBase64 ?: existingPeer?.bannerThumbnailBase64,
+                        publicKeyBase64 = packet.senderPublicKeyBase64 ?: existingPeer?.publicKeyBase64,
+                        userNumber = packet.senderUserNumber ?: existingPeer?.userNumber,
+                        badgesCsv = if (packet.senderBadges.isNotEmpty()) packet.senderBadges.joinToString(",") else existingPeer?.badgesCsv.orEmpty(),
+                        lastSeenAt = packet.createdAt,
+                    )
+                    dao.upsertPeer(cachedOrIncomingPeer)
+
+                    val currentRoster = if (existing.memberDirectoryJson.isNotBlank()) {
+                        runCatching { json.decodeFromString<List<GroupMemberSnapshot>>(existing.memberDirectoryJson) }
+                            .getOrDefault(emptyList())
+                            .toMutableList()
+                    } else mutableListOf()
+
+                    val profile = profileStore.profileFlow.first()
+                    if (currentRoster.none { it.id == profile.peerUuid }) {
+                        currentRoster.add(
+                            GroupMemberSnapshot(
+                                id = profile.peerUuid,
+                                name = profile.nickname.ifBlank { "Me" },
+                                userNumber = profile.userNumber,
+                                colorIndex = profile.avatarColorIndex,
+                                borderId = BorderIds.sanitize(profile.avatarBorderId),
+                                avatarThumbnailBase64 = recompressBase64ForP2p(profile.avatarThumbnailBase64, maxDim = 96, maxRawBytes = 4_000),
+                                badges = profile.earnedBadgeIds.toList(),
+                            )
+                        )
+                    }
+                    currentRoster.removeAll { it.id == packet.senderPeerUuid }
+                    currentRoster.add(
+                        GroupMemberSnapshot(
+                            id = packet.senderPeerUuid,
+                            name = cachedOrIncomingPeer.nickname,
+                            userNumber = cachedOrIncomingPeer.userNumber.orEmpty(),
+                            colorIndex = cachedOrIncomingPeer.avatarColorIndex,
+                            borderId = peerBorder,
+                            avatarThumbnailBase64 = cachedOrIncomingPeer.avatarThumbnailBase64,
+                            badges = cachedOrIncomingPeer.badgesCsv.split(",").filter { it.isNotBlank() },
+                        )
+                    )
+                    val updatedDirJson = json.encodeToString(currentRoster)
+                    dao.updateMemberDirectory(convId, updatedDirJson)
+
                     dao.upsertMessage(
                         MessageEntity(
                             messageId = packet.messageId,
@@ -3154,10 +3838,9 @@ class ChatRepository(
                             createdAt = packet.createdAt,
                         )
                     )
-                    val peerPub = packet.senderPublicKeyBase64 ?: dao.getPeer(packet.senderPeerUuid)?.publicKeyBase64
+                    val peerPub = packet.senderPublicKeyBase64 ?: cachedOrIncomingPeer.publicKeyBase64
                     val roomKeyB64 = existing.roomKeyBase64
                     if (peerPub != null && roomKeyB64 != null) {
-                        val profile = profileStore.profileFlow.first()
                         val myPub = crypto.getOrCreateIdentityPublicKeyBase64()
                         val wrapped = crypto.wrapRoomKeyForPeer(
                             roomKey = crypto.roomKeyFromBase64(roomKeyB64),
@@ -3178,6 +3861,26 @@ class ChatRepository(
                             encrypted = true,
                         )
                         mesh.sendPacketBytes(listOf(endpointId), sharePacket)
+
+                        val metaSyncPacket = P2pPacket(
+                            packetType = PacketType.GROUP_META_UPDATE,
+                            messageId = UUID.randomUUID().toString(),
+                            senderPeerUuid = profile.peerUuid,
+                            senderNickname = profile.nickname.ifBlank { "NearChat User" },
+                            conversationType = ConversationType.GROUP_ROOM,
+                            roomCode = roomCode,
+                            roomTitle = existing.title,
+                            groupDescription = existing.groupDescription,
+                            memberRolesJson = existing.memberRolesJson,
+                            blockedPeerIdsJson = existing.blockedPeerIdsJson,
+                            memberDirectoryJson = updatedDirJson,
+                            groupAvatarBase64 = recompressBase64ForP2p(existing.avatarThumbnailBase64, maxDim = 96, maxRawBytes = 4_000),
+                        )
+                        val allEndpoints = mesh.connectedSessions.value.keys.toList()
+                        if (allEndpoints.isNotEmpty()) {
+                            mesh.sendPacketBytes(allEndpoints, metaSyncPacket) ||
+                                mesh.sendPacketBytes(allEndpoints, metaSyncPacket.copy(groupAvatarBase64 = null))
+                        }
                     }
                     forwardRoomPacketIfNeeded(endpointId, packet)
                 }
@@ -3281,6 +3984,7 @@ class ChatRepository(
                         encrypted = packet.encrypted,
                         ttlSeconds = packet.ttlSeconds,
                         expiresAt = expiresAt,
+                        forwardedFromName = packet.forwardedFromName,
                         createdAt = packet.createdAt,
                     )
                 )
@@ -3394,6 +4098,7 @@ class ChatRepository(
                         encrypted = packet.encrypted,
                         ttlSeconds = packet.ttlSeconds,
                         expiresAt = expiresAt,
+                        forwardedFromName = packet.forwardedFromName,
                         createdAt = packet.createdAt,
                     )
                 )
@@ -3448,6 +4153,9 @@ class ChatRepository(
                 val cId = packet.callId ?: return
                 if (_activeCallState.value == null) {
                     val isVideo = packet.callType == "VIDEO"
+                    val callerAvatar = packet.senderAvatarBase64
+                        ?: dao.getPeer(packet.senderPeerUuid)?.avatarThumbnailBase64
+                        ?: dao.getConversation("dm_${packet.senderPeerUuid}")?.avatarThumbnailBase64
                     _activeCallState.value = ActiveCallState(
                         callId = cId,
                         conversationId = "dm_${packet.senderPeerUuid}",
@@ -3455,6 +4163,7 @@ class ChatRepository(
                         peerName = packet.senderNickname,
                         peerBorderId = BorderIds.sanitize(packet.senderBorderId),
                         peerColorIndex = packet.senderAvatarColorIndex,
+                        peerAvatarBase64 = callerAvatar,
                         callType = packet.callType ?: "VOICE",
                         status = CallSessionStatus.RINGING_INCOMING,
                         transportMode = TransportMode.NEARBY,
@@ -3481,6 +4190,8 @@ class ChatRepository(
             PacketType.CALL_END -> {
                 val cur = _activeCallState.value
                 if (cur != null && cur.callId == packet.callId) {
+                    outgoingCallTimeoutJob?.cancel()
+                    outgoingCallTimeoutJob = null
                     callMediaEngine.stopAudioStream()
                     _activeCallState.value = null
                 }
@@ -3505,6 +4216,9 @@ class ChatRepository(
                     rolesJson = packet.memberRolesJson.orEmpty(),
                     blockedJson = packet.blockedPeerIdsJson.orEmpty(),
                 )
+                if (!packet.memberDirectoryJson.isNullOrBlank()) {
+                    dao.updateMemberDirectory(convId, packet.memberDirectoryJson)
+                }
                 if (packet.groupAvatarBase64 != null || packet.groupBannerBase64 != null ||
                     packet.clearGroupAvatar || packet.clearGroupBanner
                 ) {
@@ -3516,6 +4230,65 @@ class ChatRepository(
                         avatarThumbnailBase64 = nextAvatar,
                         bannerThumbnailBase64 = nextBanner,
                     )
+                }
+            }
+
+            PacketType.MESSAGE_REACT -> {
+                if (!recordSeenMessage(packet.messageId)) return
+                val targetId = packet.targetMessageId ?: return
+                val msg = dao.getMessageById(targetId) ?: return
+                val currentMap = if (msg.reactionsJson.isNotBlank()) {
+                    runCatching { json.decodeFromString<Map<String, String>>(msg.reactionsJson) }
+                        .getOrDefault(emptyMap())
+                        .toMutableMap()
+                } else mutableMapOf()
+                val emoji = packet.reactionEmoji.orEmpty().trim().take(8)
+                if (emoji.isBlank()) {
+                    currentMap.remove(packet.senderPeerUuid)
+                } else {
+                    currentMap[packet.senderPeerUuid] = emoji
+                }
+                val nextJson = if (currentMap.isEmpty()) "" else json.encodeToString(currentMap)
+                dao.updateMessageReactions(targetId, nextJson)
+                if (packet.conversationType == ConversationType.GROUP_ROOM) {
+                    forwardRoomPacketIfNeeded(endpointId, packet)
+                }
+            }
+
+            PacketType.MESSAGE_EDIT -> {
+                if (!recordSeenMessage(packet.messageId)) return
+                val targetId = packet.targetMessageId ?: return
+                val msg = dao.getMessageById(targetId) ?: return
+                val conv = dao.getConversation(msg.conversationId) ?: return
+                val profile = profileStore.profileFlow.first()
+                val newBody = if (packet.encrypted && packet.ivBase64 != null) {
+                    val aesKey = if (packet.conversationType == ConversationType.GROUP_ROOM) {
+                        conv.roomKeyBase64?.let { crypto.roomKeyFromBase64(it) }
+                    } else {
+                        val peerPub = packet.senderPublicKeyBase64
+                            ?: conv.peerPublicKeyBase64
+                            ?: dao.getPeer(packet.senderPeerUuid)?.publicKeyBase64
+                        peerPub?.let { crypto.deriveSharedAesKey(it, profile.peerUuid, packet.senderPeerUuid) }
+                    }
+                    val canonicalAad = if (packet.conversationType == ConversationType.GROUP_ROOM) {
+                        "${msg.conversationId}|$targetId"
+                    } else {
+                        canonicalDirectAad(profile.peerUuid, packet.senderPeerUuid, targetId)
+                    }
+                    val legacyAad = "${msg.conversationId}|$targetId"
+                    aesKey?.let {
+                        crypto.decryptText(it, packet.body, packet.ivBase64, aad = canonicalAad)
+                            ?: if (canonicalAad != legacyAad) {
+                                crypto.decryptText(it, packet.body, packet.ivBase64, aad = legacyAad)
+                            } else null
+                    } ?: msg.body
+                } else {
+                    packet.body
+                }
+                val editedTs = packet.editedAt ?: packet.createdAt
+                dao.updateMessageBodyAndEditedAt(targetId, newBody, editedTs)
+                if (packet.conversationType == ConversationType.GROUP_ROOM) {
+                    forwardRoomPacketIfNeeded(endpointId, packet)
                 }
             }
         }
